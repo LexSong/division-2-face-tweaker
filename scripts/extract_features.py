@@ -1,9 +1,9 @@
 """Check each new clip, then measure every frame of the clips that pass and
 cache the results.
 
-Per frame this stores the slider values read from the panel, the ArcFace
-embedding, and the head yaw and pitch from MediaPipe. Later steps then run on
-these files in seconds instead of decoding video.
+Per frame this stores the slider values read from the panel and the ArcFace
+embedding of the best face that bareface's SCRFD finds. Later steps then run
+on these files in seconds instead of decoding video.
 
 Recordings sit in one folder per head type, named Head00 to Head19, under
 the NVIDIA app's folder for the game. The folder name gives the head type, so
@@ -36,13 +36,11 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from bareface.arcface import ArcFace
+from bareface.analysis import FaceAnalyzer
 
 from face_tweaker.division2_sliders import SLIDER_NAMES
 from face_tweaker.division2_sliders import PanelScrolledError
 from face_tweaker.division2_sliders import read_sliders
-from face_tweaker.face_features import FIVE_POINTS
-from face_tweaker.face_features import Landmarks
 
 # Clips in the head folders, named HeadNN, relative to the recordings folder.
 HEAD_CLIPS = "Head[0-9][0-9]/*.mp4"
@@ -120,8 +118,7 @@ def check(folder: str, video: Path) -> bool:
 def extract(video: Path, out: Path) -> str:
     """Write the per-frame file and return a summary line. Raises
     PanelScrolledError if the panel scrolls."""
-    landmarks = Landmarks()
-    arcface = ArcFace()
+    analyzer = FaceAnalyzer()
     cap = cv2.VideoCapture(str(video))
     fps = cap.get(cv2.CAP_PROP_FPS)
     rows = {
@@ -130,8 +127,6 @@ def extract(video: Path, out: Path) -> str:
         "selected": [],
         "face": [],
         "arcface": [],
-        "yaw": [],
-        "pitch": [],
     }
     start = time.perf_counter()
     frame_no = 0
@@ -154,22 +149,16 @@ def extract(video: Path, out: Path) -> str:
             else:
                 rows["selected"].append(reading.selected)
 
-            found = landmarks.detect(frame, int(frame_no * 1000 / fps))
-            if found is None:
+            faces = analyzer.analyze(frame, embedding=True)
+            if faces:
+                rows["face"].append(True)
+                rows["arcface"].append(faces[0].embedding)
+            else:
                 rows["face"].append(False)
                 rows["arcface"].append(np.full(512, np.nan, np.float32))
-                rows["yaw"].append(np.nan)
-                rows["pitch"].append(np.nan)
-            else:
-                points, yaw, pitch = found
-                rows["face"].append(True)
-                rows["arcface"].append(arcface.embed(frame, points[FIVE_POINTS, :2]))
-                rows["yaw"].append(yaw)
-                rows["pitch"].append(pitch)
             frame_no += 1
     finally:
         cap.release()
-        landmarks.close()
 
     arrays = {key: np.array(value) for key, value in rows.items()}
     out.parent.mkdir(parents=True, exist_ok=True)

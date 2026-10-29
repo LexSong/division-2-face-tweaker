@@ -34,7 +34,7 @@ Recording time is the user's main cost, so sweep only the 3-4 heads that rank hi
 
 ## Measurement rules
 
-- Measure faces with ArcFace (buffalo_l w600k_r50). MediaPipe 3D points and 3DDFA_V2 followed the sliders 3-5x worse, so do not propose them again. MediaPipe stays only to place the ArcFace crop.
+- Measure faces with ArcFace (buffalo_l w600k_r50). MediaPipe 3D points and 3DDFA_V2 followed the sliders 3-5x worse, so do not propose them again. bareface's SCRFD places the ArcFace crop.
 - Keep frames whose ArcFace lies within 0.50 of the clip's mode. Far from the resting pose, ArcFace changes with the angle, so those frames sit far from the mode. Do not keep a fixed share per clip: the head turn fills 11-24% of a clip.
 - Remove each head's idle animation with its own idle animation axes. Learn them on clips that are not scored, or the noise estimate is circular.
 - Sessions drift: the same head moved 0.05-0.09 between sessions, 2-7x the in-clip noise. So never fit a clip against a control from another session.

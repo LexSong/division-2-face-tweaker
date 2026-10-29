@@ -29,14 +29,12 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from bareface.arcface import ArcFace
+from bareface.analysis import FaceAnalyzer
 
 from face_tweaker.division2_sliders import SLIDER_CENTER
 from face_tweaker.division2_sliders import SLIDER_MAX
 from face_tweaker.division2_sliders import SLIDER_MIN
 from face_tweaker.division2_sliders import SLIDER_NAMES
-from face_tweaker.face_features import FIVE_POINTS
-from face_tweaker.face_features import Landmarks
 
 # A frame is good when its ArcFace lies within this L2 distance of the clip's
 # mode. The idle loop turns the head to -40 degrees, and there ArcFace drifts
@@ -111,20 +109,16 @@ def load_feature_folder(folder: Path) -> list:
 
 def target_vector(photos: list) -> np.ndarray:
     """Average ArcFace vector of the photos."""
-    arcface = ArcFace()
+    analyzer = FaceAnalyzer()
     vectors = []
     for photo in photos:
         image = cv2.imread(str(photo))
         if image is None:
             raise ValueError(f"cannot read {photo}")
-        # Landmarks runs in video mode, which tracks the face from the previous
-        # frame, so each photo gets its own.
-        landmarks = Landmarks()
-        found = landmarks.detect(image, 0)
-        landmarks.close()
-        if found is None:
+        faces = analyzer.analyze(image, embedding=True)
+        if not faces:
             raise ValueError(f"no face in {photo}")
-        vectors.append(arcface.embed(image, found[0][FIVE_POINTS, :2]))
+        vectors.append(faces[0].embedding)
     return np.mean(vectors, axis=0)
 
 
