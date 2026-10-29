@@ -38,12 +38,19 @@ from face_tweaker.division2_sliders import SLIDER_NAMES
 from face_tweaker.face_features import FIVE_POINTS
 from face_tweaker.face_features import Landmarks
 
-# Frames with MediaPipe yaw beyond this are left out. Within about 10 degrees
-# of the resting pose ArcFace barely moves, but past -20 degrees it drifts
-# fast, down to a cosine of about 0.72 at the idle loop's turn to -40 degrees.
-# On the control clips, limits from 15 to 30 degrees all give the steadiest
-# clip averages, and 25 keeps 84% of frames.
-YAW_LIMIT = 25.0
+# A frame is good when its ArcFace lies within this L2 distance of the clip's
+# mode. The idle loop turns the head to -40 degrees, and there ArcFace drifts
+# away: 95% of frames turned beyond 25 degrees sit farther than 0.55, and 95%
+# of the others within 0.43. At 0.50, 73-87% of each clip's frames are good,
+# and they match the old rule, MediaPipe yaw within 25 degrees, in 95-100% of
+# each clip. A fixed share per clip did worse, because the turn fills 11-24%
+# of a clip, depending on where in the loop recording started.
+MODE_DISTANCE = 0.50
+
+# The trimmed mean that finds the mode keeps this share of frames per round,
+# for MODE_ROUNDS rounds. The kept set stops changing after 2-3.
+TRIM_SHARE = 0.85
+MODE_ROUNDS = 5
 
 # A clip's average stands for whole idle loops, and frames with unread sliders
 # tend to come in runs, so a clip that loses many would average over only parts
@@ -66,9 +73,22 @@ class SliderFeatures:
 
 
 def good_frames(d) -> np.ndarray:
-    """Mask of the good frames in one clip's features: sliders read, and a
-    face found turned no more than YAW_LIMIT."""
-    return d["ok"] & d["face"] & (np.abs(d["yaw"]) <= YAW_LIMIT)
+    """Mask of the good frames in one clip's features: sliders read, a face
+    found, and its ArcFace within MODE_DISTANCE of the clip's mode."""
+    usable = d["ok"] & d["face"]
+    distance = np.linalg.norm(d["arcface"] - mode(d["arcface"], usable), axis=1)
+    return usable & (distance <= MODE_DISTANCE)
+
+
+def mode(arcface: np.ndarray, usable: np.ndarray) -> np.ndarray:
+    """The mode of the usable frames' ArcFace, by a trimmed mean: take the mean,
+    keep the TRIM_SHARE of frames closest to it, take the mean of those, and
+    repeat. Frames far from the mode stop pulling the mean."""
+    kept = usable.copy()
+    for _ in range(MODE_ROUNDS):
+        distance = np.linalg.norm(arcface - arcface[kept].mean(0), axis=1)
+        kept = usable & (distance <= np.quantile(distance[usable], TRIM_SHARE))
+    return arcface[kept].mean(0)
 
 
 def load_feature_folder(folder: Path) -> list:
