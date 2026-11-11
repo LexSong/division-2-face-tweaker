@@ -27,7 +27,9 @@ Propose only offline analysis of recordings. The user records with the NVIDIA ap
 2. Sweep: each slider at 0 and at 12, the rest at 6, ~20 s each. That is 18 clips.
 3. Run, in order:
    - `uv run scripts/extract_features.py <recordings> data/features` (it checks the new clips first)
-   - `uv run scripts/fit_sliders.py data/features <head> data/images/*`
+   - `uv run scripts/fit_sliders.py data/features data/targets/<target>`
+
+   `just fit data/targets/<target>` runs both.
 4. Record the suggestion as one clip in the same head folder, then refit. Repeat until the suggestion stops changing.
 
 Recording time is the user's main cost, so sweep only the 3-4 heads that rank highest for the target.
