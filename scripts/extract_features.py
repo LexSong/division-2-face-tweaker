@@ -1,8 +1,9 @@
 """Check each new clip, then measure every frame of the clips that pass and
 cache the results.
 
-Per frame this stores the slider values read from the panel and the ArcFace
-embedding of the best face that bareface's SCRFD finds. Later steps then run
+Per frame this stores the slider values read from the panel, and two
+embeddings of the best face that bareface's SCRFD finds: ArcFace, and FaRL of
+the whole head. Later steps then run
 on these files in seconds instead of decoding video.
 
 Recordings sit in one folder per head type, named Head00 to Head19, under
@@ -41,6 +42,8 @@ from bareface.analysis import FaceAnalyzer
 from face_tweaker.division2_sliders import SLIDER_NAMES
 from face_tweaker.division2_sliders import PanelScrolledError
 from face_tweaker.division2_sliders import read_sliders
+from face_tweaker.farl import FaRL
+from face_tweaker.farl import crop_head
 
 # Clips in the head folders, named HeadNN, relative to the recordings folder.
 HEAD_CLIPS = "Head[0-9][0-9]/*.mp4"
@@ -119,6 +122,7 @@ def extract(video: Path, out: Path) -> str:
     """Write the per-frame file and return a summary line. Raises
     PanelScrolledError if the panel scrolls."""
     analyzer = FaceAnalyzer()
+    farl = FaRL()
     cap = cv2.VideoCapture(str(video))
     fps = cap.get(cv2.CAP_PROP_FPS)
     rows = {
@@ -127,6 +131,7 @@ def extract(video: Path, out: Path) -> str:
         "selected": [],
         "face": [],
         "arcface": [],
+        "farl": [],
     }
     start = time.perf_counter()
     frame_no = 0
@@ -153,9 +158,11 @@ def extract(video: Path, out: Path) -> str:
             if faces:
                 rows["face"].append(True)
                 rows["arcface"].append(faces[0].embedding)
+                rows["farl"].append(farl.embed([crop_head(frame, faces[0].box)])[0])
             else:
                 rows["face"].append(False)
                 rows["arcface"].append(np.full(512, np.nan, np.float32))
+                rows["farl"].append(np.full(512, np.nan, np.float32))
             frame_no += 1
     finally:
         cap.release()

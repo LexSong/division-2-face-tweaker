@@ -6,8 +6,15 @@ requires-python = ">=3.14"
 dependencies = [
   "bareface",
   "numpy>=2.5.4",
+  "open-clip-torch>=4.2.2",
   "opencv-contrib-python>=5.0.0.93",
+  "pyarrow>=26.0.1",
   "scikit-learn>=1.9.1",
+  "torch>=2.14.1",
+  # Only open-clip-torch uses torchvision. It is listed here because uv takes
+  # a package from the CUDA index only when the project names it, and a
+  # torchvision from PyPI does not match a CUDA torch.
+  "torchvision>=0.29.1",
 ]
 
 [build-system]
@@ -33,3 +40,10 @@ required-environments = [
 
 [tool.uv.sources]
 bareface = { path = "../bareface", editable = true }
+torch = { index = "pytorch-cu130" }
+torchvision = { index = "pytorch-cu130" }
+
+[[tool.uv.index]]
+name = "pytorch-cu130"
+url = "https://download.pytorch.org/whl/cu130"
+explicit = true
