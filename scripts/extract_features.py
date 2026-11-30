@@ -17,8 +17,8 @@ The check comes first and reads three frames per clip, so it reports in
 seconds, before minutes of extraction. It prints each clip's length and the
 slider values half a second after the start, in the middle, and half a second
 before the end. A clip passes only if all three agree, because the sliders
-must not move while recording. A clip that fails is skipped and gets no file,
-so it is reported again on every run until fixed or removed.
+must not move while recording. A clip that fails gets no file and moves to
+<recordings>/.bad_clips/HeadNN/, so it stops showing up on each run.
 
 A clip where the slider panel scrolls is rejected, because its rows are then
 not the first 9 sliders. The check catches this if it shows in one of its
@@ -47,6 +47,10 @@ from face_tweaker.farl import crop_head
 
 # Clips in the head folders, named HeadNN, relative to the recordings folder.
 HEAD_CLIPS = "Head[0-9][0-9]/*.mp4"
+
+# Clips that fail the check or extraction move here, under the recordings folder.
+# HEAD_CLIPS does not match it, so they are not checked again.
+BAD_CLIPS = ".bad_clips"
 
 # Clips extracted at once. One process takes about 30 ms per frame, and four in
 # parallel take about 43 ms each, so four give about 2.8 times the throughput.
@@ -89,6 +93,14 @@ def new_clips(recordings: Path, features: Path) -> list:
         if not (features / folder / (video.stem + ".npz")).exists():
             clips.append((folder, video))
     return clips
+
+
+def move_bad(recordings: Path, video: Path):
+    """Move a failed clip to the bad clips folder, keeping its head folder."""
+    dest = recordings / BAD_CLIPS / video.parent.name / video.name
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    video.rename(dest)
+    print(f"moved to {dest}")
 
 
 def check(folder: str, video: Path) -> bool:
@@ -187,9 +199,10 @@ def main():
         if check(folder, video):
             jobs.append((video, features / folder / (video.stem + ".npz")))
         else:
+            move_bad(recordings, video)
             problems += 1
     if problems:
-        print(f"{problems} clips with a problem are skipped")
+        print(f"{problems} clips with a problem are moved to {BAD_CLIPS}")
     print(f"{len(jobs)} clips to extract")
 
     with ProcessPoolExecutor(max_workers=WORKERS) as pool:
@@ -201,6 +214,7 @@ def main():
                 print(f"{label}: {future.result()}")
             except PanelScrolledError as e:
                 print(f"{label}: rejected: {e}")
+                move_bad(recordings, video)
                 problems += 1
     if problems:
         sys.exit(1)
