@@ -8,10 +8,8 @@ src/face_tweaker/head_features.py which heads load and which have all
 endpoint clips. Each clip that counts gives one point, the mean score of its
 good frames.
 
-Only a head with all endpoint clips is fitted: a linear regression predicts
-the score from the sliders. It assumes that each slider acts as a quadratic
-and that the sliders add up. Because they add up, each slider's best value
-does not depend on the others, so each is chosen on its own.
+Only a head with all endpoint clips is fitted:
+src/face_tweaker/slider_model.py predicts the score from the sliders.
 
 A single clip's score is partly noise: clips scatter about 0.03 around the
 fit. So a fitted head's scores all come from the model. Its best clip is the
@@ -47,13 +45,10 @@ from face_tweaker.head_features import CONTROL
 from face_tweaker.head_features import HEAD_FOLDERS
 from face_tweaker.head_features import Head
 from face_tweaker.head_features import load_all_heads
+from face_tweaker.slider_model import slider_model
 
 # One slider value per name in SLIDER_NAMES.
 Setting = tuple[int, ...]
-
-
-def quadratic(settings: np.ndarray) -> np.ndarray:
-    return np.hstack([settings, settings**2])
 
 
 def measured_score(clip: SliderFeatures, beauty: LinearRegression) -> float:
@@ -67,10 +62,10 @@ class HeadModel:
     def __init__(self, head: Head, beauty: LinearRegression):
         self.recorded: list[Setting] = list(head.clips)
         scores = [measured_score(c, beauty) for c in head.clips.values()]
-        self.regression = LinearRegression().fit(quadratic(np.array(self.recorded)), scores)
+        self.regression = slider_model().fit(np.array(self.recorded), scores)
 
     def predict(self, setting: Setting) -> float:
-        return float(self.regression.predict(quadratic(np.array([setting])))[0])
+        return float(self.regression.predict(np.array([setting]))[0])
 
     @cached_property
     def best_recorded(self) -> Setting:
@@ -85,7 +80,7 @@ class HeadModel:
         for s in range(len(CONTROL)):
             trials = np.tile(CONTROL, (SLIDER_MAX - SLIDER_MIN + 1, 1))
             trials[:, s] = np.arange(SLIDER_MIN, SLIDER_MAX + 1)
-            best.append(int(np.argmax(self.regression.predict(quadratic(trials)))) + SLIDER_MIN)
+            best.append(int(np.argmax(self.regression.predict(trials))) + SLIDER_MIN)
         return tuple(best)
 
 

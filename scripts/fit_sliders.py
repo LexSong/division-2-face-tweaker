@@ -12,9 +12,9 @@ A head's control clip, every slider at 6, is recorded with the mouse
 untouched. In it the face is fixed, so every change in ArcFace comes from the
 idle animation.
 
-Only a head with all endpoint clips is fitted: a linear regression predicts
-ArcFace from the sliders. It assumes that each slider acts as a quadratic and
-that the sliders add up. The suggestion maximizes the cosine similarity between the
+Only a head with all endpoint clips is fitted:
+src/face_tweaker/slider_model.py predicts ArcFace from the sliders. The
+suggestion maximizes the cosine similarity between the
 predicted ArcFace and the target's, over each slider's full 0-12 range. Record
 the suggestion as a new clip in the same head folder: the next run fits it in,
 which measures the model exactly where it was guessing. A fitted head's score
@@ -39,7 +39,6 @@ from pathlib import Path
 import cv2
 import numpy as np
 from bareface.analysis import FaceAnalyzer
-from sklearn.linear_model import LinearRegression
 
 from face_tweaker.clip_features import SliderFeatures
 from face_tweaker.division2_sliders import SLIDER_MAX
@@ -48,6 +47,7 @@ from face_tweaker.division2_sliders import SLIDER_NAMES
 from face_tweaker.head_features import CONTROL
 from face_tweaker.head_features import Head
 from face_tweaker.head_features import load_all_heads
+from face_tweaker.slider_model import slider_model
 
 # Idle animation axes removed from every vector before comparing. A head's
 # first 30 axes hold about 87% of its idle animation, and removing more risks
@@ -122,10 +122,10 @@ def best_fit(head: Head, target: np.ndarray) -> Fit:
 
     settings = np.array(list(head.clips))
     means = remove_axes(np.array([c.arcface.mean(0) for c in head.clips.values()]), idle_axes)
-    model = LinearRegression().fit(np.hstack([settings, settings**2]), means)
+    model = slider_model().fit(settings, means)
 
     def predict(sliders: np.ndarray) -> np.ndarray:
-        return model.predict(np.hstack([sliders, sliders**2])[None])[0]
+        return model.predict(sliders[None])[0]
 
     # Coordinate ascent over whole-number values: set one slider at a time
     # to its best value, until no slider changes.
