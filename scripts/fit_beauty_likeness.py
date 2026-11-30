@@ -14,11 +14,13 @@ likeness. At k = 0 the score is beauty alone, which is the default, because
 likeness alone is not a good target. The penalty grows with the square of the
 beauty loss, so a small loss costs almost nothing, and where beauty barely
 changes, likeness decides. A larger loss costs more and more. B* is shared by
-all heads, so the score also ranks the heads.
+all heads, so the score also ranks the heads. Beauty above B* is not
+penalized: an unfitted head's control clip may measure above it.
 
 src/face_tweaker/beauty.py and src/face_tweaker/likeness.py say how beauty
 and likeness are measured, and src/face_tweaker/slider_model.py how each is
-fitted on a head's clips. Only a head with all endpoint clips is fitted.
+fitted on a head's clips. Only a head with all endpoint clips is fitted. A
+head without them is scored by its measured control clip, every slider at 6.
 
 The search starts at the head's best beauty and sets one slider at a time to
 its best value, until no slider changes. The suggestion often moves sliders
@@ -36,6 +38,7 @@ import numpy as np
 import typer
 
 from face_tweaker.beauty import BeautyModel
+from face_tweaker.beauty import clip_beauty
 from face_tweaker.beauty import load_beauty
 from face_tweaker.division2_sliders import SLIDER_MAX
 from face_tweaker.division2_sliders import SLIDER_MIN
@@ -44,11 +47,17 @@ from face_tweaker.head_features import CONTROL
 from face_tweaker.head_features import Head
 from face_tweaker.head_features import Setting
 from face_tweaker.head_features import load_all_heads
+from face_tweaker.likeness import cosine
 from face_tweaker.likeness import idle_animation_axes
 from face_tweaker.likeness import remove_axes
 from face_tweaker.likeness import target_photos
 from face_tweaker.likeness import target_vector
 from face_tweaker.slider_model import slider_model
+
+
+def joint_score(likeness: np.ndarray, beauty: np.ndarray, best_beauty: float, k: float) -> np.ndarray:
+    loss = np.maximum(best_beauty - beauty, 0)
+    return k * likeness - loss**2
 
 
 class TargetModel:
@@ -73,8 +82,7 @@ class TargetModel:
         return vectors @ self.target / (np.linalg.norm(vectors, axis=1) * np.linalg.norm(self.target))
 
     def score(self, settings: np.ndarray) -> np.ndarray:
-        loss = self.best_beauty - self.beauty(settings)
-        return self.k * self.likeness(settings) - loss**2
+        return joint_score(self.likeness(settings), self.beauty(settings), self.best_beauty, self.k)
 
     @cached_property
     def best_recorded(self) -> Setting:
@@ -132,8 +140,20 @@ def main(
             print(f"    {slider:<12} {next_value:4d}  {best_value:4d}")
         print()
 
-    unfitted = [h.name for h in heads if not h.has_all_endpoint_clips()]
-    print(f"Not fitted, without all endpoint clips: {', '.join(unfitted)}")
+    unfitted = []
+    for h in heads:
+        if h.has_all_endpoint_clips():
+            continue
+        control = h.clips[CONTROL]
+        axes = idle_animation_axes(control)
+        likeness = cosine(remove_axes(control.arcface.mean(0), axes), remove_axes(target_features, axes))
+        measured = clip_beauty(control, beauty)
+        score = float(joint_score(np.array(likeness), np.array(measured), best_beauty, k))
+        unfitted.append((score, h.name, measured, likeness))
+    unfitted.sort(reverse=True)
+    print("Heads not fitted, measured with every slider at 6:")
+    for score, name, measured, likeness in unfitted:
+        print(f"  {name}  score {score:+.3f}: beauty {measured:.3f}, likeness {likeness:+.3f}")
     if ignored:
         print()
         print("Ignored:")
