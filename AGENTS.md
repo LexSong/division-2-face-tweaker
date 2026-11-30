@@ -27,7 +27,7 @@ Propose only offline analysis of recordings. The user records with the NVIDIA ap
 2. Endpoint clips: each slider at 0 and at 12, the rest at 6, ~20 s each. That is 18 clips.
 3. Run, in order:
    - `uv run scripts/extract_features.py <recordings> data/features` (it checks the new clips first)
-   - `uv run scripts/fit_sliders.py data/features data/targets/<target>`
+   - `uv run scripts/fit_beauty_likeness.py data/features data/targets/<target>`
 
    `just fit data/targets/<target>` runs both.
 4. Record the suggestion as one clip in the same head folder, then refit. Repeat until the suggestion stops changing.

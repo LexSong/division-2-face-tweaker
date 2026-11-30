@@ -4,12 +4,12 @@ recordings := "C:/Users/LexSong/Videos/NVIDIA/Tom Clancy's The Division 2"
 extract:
     uv run scripts/extract_features.py {{ quote(recordings) }} data/features
 
-# Extract features of new clips, then rank every head for the target, a photo
-# or a folder of photos:
-#   just fit data/targets/002
-[doc('Extract new clips, then rank every head for the target photo or folder')]
+# Extract features of new clips, then rank the fitted heads by beauty and
+# likeness to the target, a photo or a folder of photos:
+#   just fit data/targets/004
+[doc('Extract new clips, then rank the fitted heads by beauty and likeness to the target')]
 fit target: extract
-    uv run scripts/fit_sliders.py data/features {{ quote(target) }}
+    uv run scripts/fit_beauty_likeness.py data/features {{ quote(target) }}
 
 # Extract new clips, then rank every head by its best beauty score, or fit
 # only one head:

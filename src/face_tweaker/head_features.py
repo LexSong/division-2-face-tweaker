@@ -19,8 +19,10 @@ from face_tweaker.division2_sliders import SLIDER_NAMES
 # The head folders in a features folder.
 HEAD_FOLDERS = "Head[0-9][0-9]"
 
+Setting = tuple[int, ...]
+
 # The control setting: every slider at its centre.
-CONTROL: tuple[int, ...] = (SLIDER_CENTER,) * len(SLIDER_NAMES)
+CONTROL: Setting = (SLIDER_CENTER,) * len(SLIDER_NAMES)
 
 # The endpoint settings: one slider at its minimum or maximum, every other
 # slider at its centre.

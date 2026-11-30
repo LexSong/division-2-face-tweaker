@@ -28,60 +28,19 @@ Head04, the score moved 0.1, as much as one slider moves it.
 Usage: uv run scripts/fit_beauty.py <features_dir> [head, e.g. head08]
 """
 
-from functools import cached_property
 from pathlib import Path
 from typing import Annotated
 
-import numpy as np
 import typer
-from sklearn.linear_model import LinearRegression
 
+from face_tweaker.beauty import BeautyModel
+from face_tweaker.beauty import clip_beauty
 from face_tweaker.beauty import load_beauty
-from face_tweaker.clip_features import SliderFeatures
-from face_tweaker.division2_sliders import SLIDER_MAX
-from face_tweaker.division2_sliders import SLIDER_MIN
 from face_tweaker.division2_sliders import SLIDER_NAMES
 from face_tweaker.head_features import CONTROL
 from face_tweaker.head_features import HEAD_FOLDERS
 from face_tweaker.head_features import Head
 from face_tweaker.head_features import load_all_heads
-from face_tweaker.slider_model import slider_model
-
-# One slider value per name in SLIDER_NAMES.
-Setting = tuple[int, ...]
-
-
-def measured_score(clip: SliderFeatures, beauty: LinearRegression) -> float:
-    return float(beauty.predict(clip.farl).mean())
-
-
-class HeadModel:
-    """Beauty as a function of the sliders, fitted on the clips of one head
-    that has all endpoint clips."""
-
-    def __init__(self, head: Head, beauty: LinearRegression):
-        self.recorded: list[Setting] = list(head.clips)
-        scores = [measured_score(c, beauty) for c in head.clips.values()]
-        self.regression = slider_model().fit(np.array(self.recorded), scores)
-
-    def predict(self, setting: Setting) -> float:
-        return float(self.regression.predict(np.array([setting]))[0])
-
-    @cached_property
-    def best_recorded(self) -> Setting:
-        """The recorded setting that the model rates highest."""
-        return max(self.recorded, key=self.predict)
-
-    @cached_property
-    def best_setting(self) -> Setting:
-        """The setting that the model rates highest. The sliders add up, so
-        each slider's best value is found on its own."""
-        best = []
-        for s in range(len(CONTROL)):
-            trials = np.tile(CONTROL, (SLIDER_MAX - SLIDER_MIN + 1, 1))
-            trials[:, s] = np.arange(SLIDER_MIN, SLIDER_MAX + 1)
-            best.append(int(np.argmax(self.regression.predict(trials))) + SLIDER_MIN)
-        return tuple(best)
 
 
 def load_one_head(features: Path, name: str) -> Head:
@@ -104,9 +63,9 @@ def main(features: Path, head: Annotated[str | None, typer.Argument()] = None):
     unfitted = []
     for h in heads:
         if h.has_all_endpoint_clips():
-            fitted.append((h.name, HeadModel(h, beauty)))
+            fitted.append((h.name, BeautyModel(h, beauty)))
         else:
-            unfitted.append((measured_score(h.clips[CONTROL], beauty), h.name))
+            unfitted.append((clip_beauty(h.clips[CONTROL], beauty), h.name))
     fitted.sort(key=lambda f: f[1].predict(f[1].best_setting), reverse=True)
     unfitted.sort(reverse=True)
 
