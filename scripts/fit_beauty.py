@@ -21,11 +21,12 @@ A head's clips should come from one session. The head crop also holds the
 vest and the background, and when they changed between two sessions of
 Head04, the score moved 0.1, as much as one slider moves it.
 
-Usage: uv run scripts/fit_beauty.py <features_dir>
+Usage: uv run scripts/fit_beauty.py <features_dir> [head, e.g. head08]
 """
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Annotated
 
 import numpy as np
 import typer
@@ -37,6 +38,7 @@ from face_tweaker.division2_sliders import SLIDER_MAX
 from face_tweaker.division2_sliders import SLIDER_MIN
 from face_tweaker.division2_sliders import SLIDER_NAMES
 from face_tweaker.head_features import CONTROL
+from face_tweaker.head_features import HEAD_FOLDERS
 from face_tweaker.head_features import Head
 from face_tweaker.head_features import load_all_heads
 
@@ -92,8 +94,24 @@ def print_fitted(fit: Fit):
     print()
 
 
-def main(features: Path):
+def fit_one_head(features: Path, name: str, beauty: LinearRegression):
+    """Fit and print the head folder whose name matches, ignoring case."""
+    folders = [f for f in features.glob(HEAD_FOLDERS) if f.name.lower() == name.lower()]
+    if not folders:
+        raise typer.BadParameter(f"no head folder {name} in {features}")
+    fit = best_fit(Head.load(folders[0]), beauty)
+    if fit.head.has_all_endpoint_clips():
+        print_fitted(fit)
+    else:
+        print(f"{fit.head.name}  {fit.score:.3f} measured with every slider at 6, not fitted")
+
+
+def main(features: Path, head: Annotated[str | None, typer.Argument()] = None):
+    """Rank every head, or with head, such as head08, fit only that head."""
     beauty = load_beauty()
+    if head is not None:
+        fit_one_head(features, head, beauty)
+        return
     heads, ignored = load_all_heads(features)
     fits = [best_fit(head, beauty) for head in heads]
     fits.sort(key=lambda f: f.score, reverse=True)

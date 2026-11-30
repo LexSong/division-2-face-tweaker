@@ -11,6 +11,9 @@ extract:
 fit target: extract
     uv run scripts/fit_sliders.py data/features {{ quote(target) }}
 
-# Extract new clips, then rank every head by its best beauty score
-fit-beauty: extract
-    uv run scripts/fit_beauty.py data/features
+# Extract new clips, then rank every head by its best beauty score, or fit
+# only one head:
+#   just fit-beauty head08
+[doc('Extract new clips, then rank every head by beauty, or fit one head')]
+fit-beauty head="": extract
+    uv run scripts/fit_beauty.py data/features {{ head }}
