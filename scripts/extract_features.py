@@ -24,6 +24,15 @@ A clip where the slider panel scrolls is rejected, because its rows are then
 not the first 9 sliders. The check catches this if it shows in one of its
 three frames, and extraction catches it in any other frame.
 
+After extraction, each new clip is compared with every head's control clip,
+to catch a clip recorded into the wrong head folder. src/face_tweaker/
+control_check.py says how. Such a clip moves to <recordings>/.bad_clips/HeadNN/,
+and its features file to <features>/.bad_clips/HeadNN/. Its extraction took
+minutes, so to put it right, move both into the right head folders. If the
+misplaced clip is a new head's control clip, the head's other new clips move
+too, so move them back. scripts/check_against_controls.py runs the same check
+on every extracted clip, but moves nothing.
+
 Usage: uv run scripts/extract_features.py <recordings_dir> <features_dir>
 Writes <features_dir>/HeadNN/<clip name>.npz per accepted clip.
 Exits with code 1 if any clip has a problem.
@@ -39,17 +48,20 @@ import cv2
 import numpy as np
 from bareface.analysis import FaceAnalyzer
 
+from face_tweaker.control_check import Controls
 from face_tweaker.division2_sliders import SLIDER_NAMES
 from face_tweaker.division2_sliders import PanelScrolledError
 from face_tweaker.division2_sliders import read_sliders
 from face_tweaker.farl import FaRL
 from face_tweaker.farl import crop_head
+from face_tweaker.head_features import HEAD_FOLDERS
 
-# Clips in the head folders, named HeadNN, relative to the recordings folder.
-HEAD_CLIPS = "Head[0-9][0-9]/*.mp4"
+# Clips in the head folders, relative to the recordings folder.
+HEAD_CLIPS = f"{HEAD_FOLDERS}/*.mp4"
 
-# Clips that fail the check or extraction move here, under the recordings folder.
-# HEAD_CLIPS does not match it, so they are not checked again.
+# Clips with a problem move here, under the recordings folder, and their
+# features files, if any, under the features folder. HEAD_CLIPS and
+# HEAD_FOLDERS do not match it, so they are not checked or fitted again.
 BAD_CLIPS = ".bad_clips"
 
 # Clips extracted at once. One process takes about 30 ms per frame, and four in
@@ -95,11 +107,12 @@ def new_clips(recordings: Path, features: Path) -> list:
     return clips
 
 
-def move_bad(recordings: Path, video: Path):
-    """Move a failed clip to the bad clips folder, keeping its head folder."""
-    dest = recordings / BAD_CLIPS / video.parent.name / video.name
+def move_bad(root: Path, path: Path):
+    """Move a clip or features file with a problem to the bad clips folder
+    under root, keeping its head folder."""
+    dest = root / BAD_CLIPS / path.parent.name / path.name
     dest.parent.mkdir(parents=True, exist_ok=True)
-    video.rename(dest)
+    path.rename(dest)
     print(f"moved to {dest}")
 
 
@@ -205,17 +218,31 @@ def main():
         print(f"{problems} clips with a problem are moved to {BAD_CLIPS}")
     print(f"{len(jobs)} clips to extract")
 
+    extracted = {}
     with ProcessPoolExecutor(max_workers=WORKERS) as pool:
-        futures = {pool.submit(extract, video, out): video for video, out in jobs}
+        futures = {pool.submit(extract, video, out): (video, out) for video, out in jobs}
         for future in as_completed(futures):
-            video = futures[future]
+            video, out = futures[future]
             label = f"{video.parent.name}/{video.name}"
             try:
                 print(f"{label}: {future.result()}")
+                extracted[out] = video
             except PanelScrolledError as e:
                 print(f"{label}: rejected: {e}")
                 move_bad(recordings, video)
                 problems += 1
+
+    if extracted:
+        controls = Controls.load(features)
+        for problem in controls.problems:
+            print(problem)
+        problems += len(controls.problems)
+        bad, _ = controls.check_clips(sorted(extracted))
+        for out, problem in bad.items():
+            print(problem)
+            move_bad(recordings, extracted[out])
+            move_bad(features, out)
+        problems += len(bad)
     if problems:
         sys.exit(1)
 

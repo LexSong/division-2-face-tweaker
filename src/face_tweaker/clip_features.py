@@ -83,3 +83,15 @@ def load_clip(path: Path) -> SliderFeatures:
     if len(values) != 1:
         raise SlidersChange(path)
     return SliderFeatures(values[0], d["arcface"][good].astype(np.float64), d["farl"][good].astype(np.float64))
+
+
+def read_setting(path: Path) -> tuple[int, ...] | None:
+    """The setting that most frames with read sliders show, or None when no
+    frame was read. This reads only the slider arrays, so it is much faster
+    than load_clip. On a clip that load_clip accepts, it gives the same
+    setting."""
+    d = np.load(path)
+    values, counts = np.unique(d["sliders"][d["ok"]], axis=0, return_counts=True)
+    if len(values) == 0:
+        return None
+    return tuple(int(v) for v in values[np.argmax(counts)])

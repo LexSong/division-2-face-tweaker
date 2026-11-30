@@ -26,7 +26,7 @@ Propose only offline analysis of recordings. The user records with the NVIDIA ap
 1. Control clip: all 9 sliders at 6, ~35 s.
 2. Endpoint clips: each slider at 0 and at 12, the rest at 6, ~20 s each. That is 18 clips.
 3. Run, in order:
-   - `uv run scripts/extract_features.py <recordings> data/features` (it checks the new clips first)
+   - `uv run scripts/extract_features.py <recordings> data/features` (it also checks the new clips)
    - `uv run scripts/fit_heads.py data/features data/targets/<target>`
 
    `just fit data/targets/<target>` runs both.
