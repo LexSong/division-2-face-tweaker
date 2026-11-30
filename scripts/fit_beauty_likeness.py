@@ -22,6 +22,10 @@ and likeness are measured, and src/face_tweaker/slider_model.py how each is
 fitted on a head's clips. Only a head with all endpoint clips is fitted. A
 head without them is scored by its measured control clip, every slider at 6.
 
+A fitted head's best clip is the recorded setting with the highest score.
+Each fitted head prints the predicted beauty and likeness at the next clip,
+and their change over the best clip. The score only orders the heads.
+
 The search starts at the head's best beauty and sets one slider at a time to
 its best value, until no slider changes. The suggestion often moves sliders
 to 0 or 12, where the beauty model has overpredicted before. So record it as
@@ -129,11 +133,15 @@ def main(
 
     print(f"Best beauty over the fitted heads: {best_beauty:.3f}, k {k}")
     print()
+    print("Fitted heads, predicted at the next clip, with the change over the best clip:")
+    print()
     for name, model in models:
-        next = np.array([model.best_setting])
+        settings = np.array([model.best_setting, model.best_recorded])
+        beauty_next, beauty_best = model.beauty(settings)
+        likeness_next, likeness_best = model.likeness(settings)
         print(
-            f"{name}  score {model.score(next)[0]:+.3f}: "
-            f"beauty {model.beauty(next)[0]:.3f}, likeness {model.likeness(next)[0]:+.3f}"
+            f"{name}  beauty {beauty_next:.3f} ({beauty_next - beauty_best:+.3f}), "
+            f"likeness {likeness_next:+.3f} ({likeness_next - likeness_best:+.3f})"
         )
         print(f"    {'':<12} next  best")
         for slider, next_value, best_value in zip(SLIDER_NAMES, model.best_setting, model.best_recorded, strict=True):
@@ -153,7 +161,7 @@ def main(
     unfitted.sort(reverse=True)
     print("Heads not fitted, measured with every slider at 6:")
     for score, name, measured, likeness in unfitted:
-        print(f"  {name}  score {score:+.3f}: beauty {measured:.3f}, likeness {likeness:+.3f}")
+        print(f"  {name}  beauty {measured:.3f}, likeness {likeness:+.3f}")
     if ignored:
         print()
         print("Ignored:")
