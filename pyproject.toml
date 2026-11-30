@@ -3,7 +3,12 @@ name = "face-tweaker"
 version = "0.1.0"
 description = "Fit The Division 2 face sliders to a target face, from recorded video"
 requires-python = ">=3.14"
-dependencies = ["bareface", "numpy>=2.5.4", "opencv-contrib-python>=5.0.0.93"]
+dependencies = [
+  "bareface",
+  "numpy>=2.5.4",
+  "opencv-contrib-python>=5.0.0.93",
+  "scikit-learn>=1.9.1",
+]
 
 [build-system]
 requires = ["uv_build>=0.13.4,<0.14.0"]

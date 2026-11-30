@@ -1,0 +1,87 @@
+"""Load one head's clips, by slider setting.
+
+Each head's clips sit in <features_dir>/HeadNN/, one features file per clip,
+and clip names do not matter. A setting is a tuple of the 9 slider values, in
+the order of SLIDER_NAMES.
+"""
+
+from pathlib import Path
+from typing import Self
+
+from face_tweaker.clip_features import ClipError
+from face_tweaker.clip_features import SliderFeatures
+from face_tweaker.clip_features import load_clip
+from face_tweaker.division2_sliders import SLIDER_CENTER
+from face_tweaker.division2_sliders import SLIDER_MAX
+from face_tweaker.division2_sliders import SLIDER_MIN
+from face_tweaker.division2_sliders import SLIDER_NAMES
+
+# The head folders in a features folder.
+HEAD_FOLDERS = "Head[0-9][0-9]"
+
+# The control setting: every slider at its centre.
+CONTROL: tuple[int, ...] = (SLIDER_CENTER,) * len(SLIDER_NAMES)
+
+# The endpoint settings: one slider at its minimum or maximum, every other
+# slider at its centre.
+ENDPOINTS: list[tuple[int, ...]] = []
+for s in range(len(SLIDER_NAMES)):
+    for value in (SLIDER_MIN, SLIDER_MAX):
+        setting: list[int] = list(CONTROL)
+        setting[s] = value
+        ENDPOINTS.append(tuple(setting))
+
+
+class HeadError(Exception):
+    """A head that does not load."""
+
+
+class NoControlClip(HeadError):
+    def __init__(self):
+        super().__init__(f"no clip with every slider at {SLIDER_CENTER}")
+
+
+class DuplicateSetting(HeadError):
+    def __init__(self, path: Path, setting: tuple[int, ...]):
+        super().__init__(f"{path.stem}: a second clip at {setting}")
+
+
+class Head:
+    """One head type's clips, by setting. Raises NoControlClip when no clip
+    has every slider at 6."""
+
+    def __init__(self, name: str, clips: dict[tuple[int, ...], SliderFeatures]):
+        self.name = name
+        self.clips = clips
+        if CONTROL not in clips:
+            raise NoControlClip()
+
+    def has_all_endpoint_clips(self) -> bool:
+        """True when a clip holds every endpoint setting."""
+        return all(setting in self.clips for setting in ENDPOINTS)
+
+    @classmethod
+    def load(cls, folder: Path) -> Self:
+        """The head in folder. Raises ClipError when one of its clips does not
+        count, and HeadError when the head does not load."""
+        clips = {}
+        for path in sorted(folder.glob("*.npz")):
+            clip = load_clip(path)
+            setting = tuple(int(v) for v in clip.sliders)
+            if setting in clips:
+                raise DuplicateSetting(path, setting)
+            clips[setting] = clip
+        return cls(folder.name, clips)
+
+
+def load_all_heads(features: Path) -> tuple[list[Head], list[tuple[str, Exception]]]:
+    """Every head in features that loads, and each head that does not, by
+    folder name, with its error."""
+    heads = []
+    ignored: list[tuple[str, Exception]] = []
+    for folder in sorted(features.glob(HEAD_FOLDERS)):
+        try:
+            heads.append(Head.load(folder))
+        except (ClipError, HeadError) as e:
+            ignored.append((folder.name, e))
+    return heads, ignored
