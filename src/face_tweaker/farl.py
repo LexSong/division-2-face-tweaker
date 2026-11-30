@@ -8,6 +8,7 @@ ArcFace scales its crop to the eyes, nose and mouth, so it cannot see how the
 inner face sits in the head. This crop holds the whole head instead.
 """
 
+import logging
 from pathlib import Path
 
 import cv2
@@ -44,7 +45,15 @@ def crop_head(image: NDArray, box: tuple[float, float, float, float]) -> NDArray
 
 class FaRL:
     def __init__(self, device: str = "cuda"):
-        model = open_clip.create_model("ViT-B-16", force_quick_gelu=True)
+        # open_clip warns that the model starts random, because FaRL is not one
+        # of its named weights. The weights load below, and a missing one raises.
+        factory_logger = logging.getLogger("open_clip.factory")
+        level = factory_logger.level
+        factory_logger.setLevel(logging.ERROR)
+        try:
+            model = open_clip.create_model("ViT-B-16", force_quick_gelu=True)
+        finally:
+            factory_logger.setLevel(level)
         state = torch.load(WEIGHTS, map_location="cpu", weights_only=True)["state_dict"]
         missing, _ = model.load_state_dict(state, strict=False)
         if missing:
