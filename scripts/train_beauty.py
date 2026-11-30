@@ -7,8 +7,7 @@ own split: 3,300 photos to train and 2,200 to test. Download it with
     hf download MnLgt/scut-fbp5500 --repo-type dataset --local-dir data/scut
 
 A fit on the train photos reports how well the score predicts the test
-photos' rating. A ridge penalty did not help: 5,500 photos are many for 512
-features. The saved model is then fitted on all photos.
+photos' rating. The saved model is then fitted on all photos.
 
 Usage: uv run scripts/train_beauty.py
 Writes data/models/beauty.npz.
@@ -20,12 +19,14 @@ import cv2
 import numpy as np
 import pyarrow.parquet as pq
 from bareface.analysis import FaceAnalyzer
+from sklearn.linear_model import LinearRegression
 
+from face_tweaker.beauty import BEAUTY_MODEL_PATH
+from face_tweaker.beauty import save_beauty
 from face_tweaker.farl import FaRL
 from face_tweaker.farl import crop_head
 
 SCUT = Path("data/scut/data")
-OUT = Path("data/models/beauty.npz")
 
 # SCRFD misses half the SCUT faces, because they fill the photo. A border of
 # this share of the photo's side on each edge brings the face down to a size
@@ -59,29 +60,20 @@ def load_split(name: str, analyzer: FaceAnalyzer, farl: FaRL) -> tuple[np.ndarra
     return embeddings.astype(np.float64), np.array(ratings, np.float64)
 
 
-def fit_linear(x: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, float]:
-    """Weights and intercept of a least-squares fit."""
-    coef, *_ = np.linalg.lstsq(np.column_stack([x, np.ones(len(x))]), y, rcond=None)
-    return coef[:-1], float(coef[-1])
-
-
 def main():
     analyzer = FaceAnalyzer()
     farl = FaRL()
-    x_train, y_train = load_split("train", analyzer, farl)
-    x_test, y_test = load_split("test", analyzer, farl)
+    X_train, y_train = load_split("train", analyzer, farl)
+    X_test, y_test = load_split("test", analyzer, farl)
 
-    weights, intercept = fit_linear(x_train, y_train)
-    predicted = x_test @ weights + intercept
+    predicted = LinearRegression().fit(X_train, y_train).predict(X_test)
     pearson = np.corrcoef(predicted, y_test)[0, 1]
     mae = np.mean(np.abs(predicted - y_test))
     rmse = np.sqrt(np.mean((predicted - y_test) ** 2))
     print(f"test: Pearson {pearson:.3f}, MAE {mae:.3f}, RMSE {rmse:.3f}, rating spread (std) {y_test.std():.3f}")
 
-    weights, intercept = fit_linear(np.concatenate([x_train, x_test]), np.concatenate([y_train, y_test]))
-    OUT.parent.mkdir(parents=True, exist_ok=True)
-    np.savez(OUT, weights=weights, intercept=intercept)
-    print(f"wrote {OUT}")
+    save_beauty(LinearRegression().fit(np.concatenate([X_train, X_test]), np.concatenate([y_train, y_test])))
+    print(f"wrote {BEAUTY_MODEL_PATH}")
 
 
 if __name__ == "__main__":

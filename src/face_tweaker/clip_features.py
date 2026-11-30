@@ -50,6 +50,7 @@ class SliderFeatures:
 
     sliders: np.ndarray  # slider values, the same in every good frame
     arcface: np.ndarray  # ArcFace of the good frames
+    farl: np.ndarray  # FaRL of the good frames
 
 
 def mode(arcface: np.ndarray, usable: np.ndarray) -> np.ndarray:
@@ -81,4 +82,4 @@ def load_clip(path: Path) -> SliderFeatures:
     values = np.unique(d["sliders"][good], axis=0)
     if len(values) != 1:
         raise SlidersChange(path)
-    return SliderFeatures(values[0], d["arcface"][good].astype(np.float64))
+    return SliderFeatures(values[0], d["arcface"][good].astype(np.float64), d["farl"][good].astype(np.float64))
