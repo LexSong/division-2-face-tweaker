@@ -23,7 +23,7 @@ Propose only offline analysis of recordings. The user records with the NVIDIA ap
 
 ## Workflow per head
 
-1. Control clip: all 9 sliders at 6, ~35 s.
+1. Control clip: all 9 sliders at 6, at least 34 s (two idle loops).
 2. Endpoint clips: each slider at 0 and at 12, the rest at 6, ~20 s each. That is 18 clips.
 3. Run, in order:
    - `uv run scripts/extract_features.py <recordings> data/features` (it also checks the new clips)

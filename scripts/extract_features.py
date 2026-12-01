@@ -13,16 +13,18 @@ clips keep the names the NVIDIA app gives them. The feature cache mirrors that:
 a cache file. Earlier extractions are reused. A clip left outside the head
 folders gets a warning, so it can be moved into one.
 
-The check comes first and reads three frames per clip, so it reports in
-seconds, before minutes of extraction. It prints each clip's length and the
-slider values half a second after the start, in the middle, and half a second
-before the end. A clip passes only if all three agree, because the sliders
-must not move while recording. A clip that fails gets no file and moves to
+A first pass reads three frames per new clip, so it reports in seconds,
+before minutes of extraction. It reads the slider values half a second after
+the start, in the middle, and half a second before the end, and prints each
+clip's length and its setting, or its problem. A clip passes only if all
+three agree, because the sliders must not move while recording, and if it is
+long enough. A control clip, every slider at 6, must cover two idle loops,
+other clips one. A clip that fails gets no file and moves to
 <recordings>/.bad_clips/HeadNN/, so it stops showing up on each run.
 
 A clip where the slider panel scrolls is rejected, because its rows are then
-not the first 9 sliders. The check catches this if it shows in one of its
-three frames, and extraction catches it in any other frame.
+not the first 9 sliders. The first pass catches this if it shows in one of
+its three frames, and extraction catches it in any other frame.
 
 After extraction, each new clip is compared with every head's control clip,
 to catch a clip recorded into the wrong head folder. src/face_tweaker/
@@ -51,9 +53,11 @@ from bareface.analysis import FaceAnalyzer
 from face_tweaker.control_check import Controls
 from face_tweaker.division2_sliders import SLIDER_NAMES
 from face_tweaker.division2_sliders import PanelScrolledError
+from face_tweaker.division2_sliders import SliderReadError
 from face_tweaker.division2_sliders import read_sliders
 from face_tweaker.farl import FaRL
 from face_tweaker.farl import crop_head
+from face_tweaker.head_features import CONTROL
 from face_tweaker.head_features import HEAD_FOLDERS
 
 # Clips in the head folders, relative to the recordings folder.
@@ -75,20 +79,30 @@ EDGE_FRAMES = 30
 # A clip should cover at least one idle loop, which lasts about 17.6 s.
 MIN_SECONDS = 17.0
 
+# A control clip should cover two idle loops, because its frames give the
+# head's idle animation axes.
+CONTROL_MIN_SECONDS = 2 * MIN_SECONDS
 
-def sliders_at(cap: cv2.VideoCapture, frame_no: int) -> str:
-    """The slider values in one frame, or the reason they cannot be read."""
-    cap.set(cv2.CAP_PROP_POS_FRAMES, frame_no)
-    ok, frame = cap.read()
-    if not ok:
-        return "unreadable frame"
-    try:
-        reading = read_sliders(frame)
-    except PanelScrolledError:
-        return "panel scrolled"
-    if not reading.ok:
-        return "slider unclear"
-    return " ".join(str(v) for v in reading.values)
+
+def format_setting(setting: tuple[int, ...]) -> str:
+    return " ".join(str(v) for v in setting)
+
+
+def get_clip_setting(cap: cv2.VideoCapture) -> tuple[int, ...]:
+    """The one slider setting that three frames of the clip show. Raises
+    SliderReadError when a frame or its sliders cannot be read, or when the
+    frames show different settings."""
+    frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    settings = set()
+    for frame_no in (EDGE_FRAMES, frames // 2, max(frames - EDGE_FRAMES, 0)):
+        cap.set(cv2.CAP_PROP_POS_FRAMES, frame_no)
+        ok, frame = cap.read()
+        if not ok:
+            raise SliderReadError("unreadable frame")
+        settings.add(read_sliders(frame).setting)
+    if len(settings) > 1:
+        raise SliderReadError("sliders change: " + " | ".join(format_setting(s) for s in sorted(settings)))
+    return settings.pop()
 
 
 def warn_misplaced(recordings: Path):
@@ -116,31 +130,44 @@ def move_bad(root: Path, path: Path):
     print(f"moved to {dest}")
 
 
-def check(folder: str, video: Path) -> bool:
-    """Print one line on the clip and return whether it passes."""
-    cap = cv2.VideoCapture(str(video))
-    frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-    seconds = frames / cap.get(cv2.CAP_PROP_FPS)
-    start = sliders_at(cap, EDGE_FRAMES)
-    middle = sliders_at(cap, frames // 2)
-    end = sliders_at(cap, max(frames - EDGE_FRAMES, 0))
-    cap.release()
+def split_clips(recordings: Path, clips: list) -> tuple[list, list]:
+    """Read three frames of each new clip and print one line on it. Move each
+    clip with a problem to the bad clips folder. Return the control clips and
+    the other clips, as (head folder name, video)."""
+    controls = []
+    others = []
+    for folder, video in clips:
+        issues = []
+        setting: tuple[int, ...] = ()
+        cap = cv2.VideoCapture(str(video))
+        frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        seconds = frames / cap.get(cv2.CAP_PROP_FPS)
+        try:
+            setting = get_clip_setting(cap)
+        except SliderReadError as e:
+            issues.append(str(e))
+        cap.release()
 
-    issues = []
-    if seconds < MIN_SECONDS:
-        issues.append("shorter than one idle loop")
-    if not (start == middle == end):
-        issues.append("sliders change")
-    for reading in (start, middle, end):
-        if not reading[0].isdigit():
-            issues.append(reading)
-            break
-    if issues:
-        verdict = "PROBLEM: " + ", ".join(issues)
-    else:
-        verdict = "ok"
-    print(f"{folder} | {video.name} | {seconds:5.1f} s | {start} | {middle} | {end} | {verdict}")
-    return not issues
+        if seconds < MIN_SECONDS:
+            issues.append(f"shorter than {MIN_SECONDS:.0f} s")
+        if setting == CONTROL and seconds < CONTROL_MIN_SECONDS:
+            issues.append(f"control clip shorter than {CONTROL_MIN_SECONDS:.0f} s")
+
+        message = f"{folder} | {video.name} | {seconds:5.1f} s"
+        if issues:
+            message += f" | PROBLEM: {', '.join(issues)}"
+        elif setting == CONTROL:
+            message += f" | {format_setting(setting)} | control clip"
+            controls.append((folder, video))
+        else:
+            message += f" | {format_setting(setting)} | ok"
+            others.append((folder, video))
+        print(message)
+        # move_bad prints where the clip went, so it comes after the line that
+        # says why.
+        if issues:
+            move_bad(recordings, video)
+    return controls, others
 
 
 def extract(video: Path, out: Path) -> str:
@@ -206,14 +233,9 @@ def main():
     clips = new_clips(recordings, features)
     print(f"{len(clips)} new clips")
 
-    jobs = []
-    problems = 0
-    for folder, video in clips:
-        if check(folder, video):
-            jobs.append((video, features / folder / (video.stem + ".npz")))
-        else:
-            move_bad(recordings, video)
-            problems += 1
+    control_clips, other_clips = split_clips(recordings, clips)
+    jobs = [(video, features / folder / (video.stem + ".npz")) for folder, video in control_clips + other_clips]
+    problems = len(clips) - len(jobs)
     if problems:
         print(f"{problems} clips with a problem are moved to {BAD_CLIPS}")
     print(f"{len(jobs)} clips to extract")

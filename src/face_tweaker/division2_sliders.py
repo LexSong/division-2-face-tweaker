@@ -196,8 +196,16 @@ KNOB_WIDTH_T = (0.1, 0.4)
 MAX_RESIDUAL_T = 0.17
 
 
-class PanelScrolledError(Exception):
+class SliderReadError(Exception):
+    """A frame or clip whose slider setting cannot be read."""
+
+
+class PanelScrolledError(SliderReadError):
     """The panel has scrolled, so a clip with this frame must be rejected."""
+
+
+class SlidersUnclearError(SliderReadError):
+    """A frame where a knob was not read, or sat too far from its tick."""
 
 
 @dataclass
@@ -209,6 +217,14 @@ class Reading:
     @property
     def ok(self) -> bool:
         return None not in self.values and self.residual <= MAX_RESIDUAL_T
+
+    @property
+    def setting(self) -> tuple[int, ...]:
+        """The slider values. Raises SlidersUnclearError when the reading is
+        not ok."""
+        if not self.ok:
+            raise SlidersUnclearError("slider unclear")
+        return tuple(self.values)
 
 
 def _runs(mask: np.ndarray) -> list:
