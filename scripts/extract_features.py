@@ -63,9 +63,8 @@ from face_tweaker.head_features import HEAD_FOLDERS
 # Clips in the head folders, relative to the recordings folder.
 HEAD_CLIPS = f"{HEAD_FOLDERS}/*.mp4"
 
-# Clips with a problem move here, under the recordings folder, and their
-# features files, if any, under the features folder. HEAD_CLIPS and
-# HEAD_FOLDERS do not match it, so they are not checked or fitted again.
+# Clips with a problem move here, under the recordings folder. HEAD_CLIPS does
+# not match it, so they are not checked again.
 BAD_CLIPS = ".bad_clips"
 
 # Clips extracted at once. One process takes about 30 ms per frame, and four in
@@ -284,8 +283,6 @@ def main(recordings: Path, features: Path):
     for extraction in finished_extractions:
         if extraction.problems:
             move_bad(recordings, extraction.video)
-            if extraction.features.exists():
-                move_bad(features, extraction.features)
 
     # Each clip in a head folder has exactly one cache file: extraction makes
     # one for each new clip, or moves the clip away. So a break means a clip or
