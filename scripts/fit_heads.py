@@ -183,7 +183,7 @@ def main(
     features: Path,
     target: Annotated[Path | None, typer.Argument(help="A photo or a folder of photos of one person.")] = None,
     k: Annotated[
-        float | None, typer.Option(help=f"Weight of likeness. Needs a target. [default with a target: {DEFAULT_K}]")
+        float | None, typer.Option(help=f"Weight of likeness. Needs a target. \\[default with a target: {DEFAULT_K}]")
     ] = None,
 ):
     """Rank the fitted heads by beauty, or with a target, by beauty and
