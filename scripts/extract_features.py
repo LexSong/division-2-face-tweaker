@@ -38,7 +38,6 @@ Writes <features_dir>/HeadNN/<clip name>.npz per accepted clip.
 Exits with code 1 if any clip has a problem.
 """
 
-import sys
 import time
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
@@ -48,6 +47,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+import typer
 from bareface.analysis import FaceAnalyzer
 
 from face_tweaker.clip_features import ClipError
@@ -261,9 +261,9 @@ def move_bad(root: Path, path: Path):
     print(f"moved to {dest}")
 
 
-def main():
-    recordings = Path(sys.argv[1])
-    features = Path(sys.argv[2])
+def main(recordings: Path, features: Path):
+    """Check each new clip, then extract the features of the clips that
+    pass."""
     warn_misplaced(recordings)
     extractions = new_clips(recordings, features)
     print(f"{len(extractions)} new clips")
@@ -298,8 +298,8 @@ def main():
     for name in sorted(cached - videos):
         print(f"{name.as_posix()}: cache file without clip")
     if any(e.problems for e in finished_extractions) or videos != cached:
-        sys.exit(1)
+        raise typer.Exit(1)
 
 
 if __name__ == "__main__":
-    main()
+    typer.run(main)
