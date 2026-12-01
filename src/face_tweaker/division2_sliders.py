@@ -274,6 +274,9 @@ def read_sliders(frame_bgr: np.ndarray) -> Reading:
     return Reading(values, selected, residual)
 
 
+# Deprecated: this module reads the sliders of one frame, and reading a whole
+# video is not its job. Only scripts/read_sliders.py calls this, so move it
+# there, or remove it with that script.
 def read_video(path: str) -> list:
     """One Reading per frame. Raises PanelScrolledError naming the first
     scrolled frame."""
