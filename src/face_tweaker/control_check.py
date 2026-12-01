@@ -7,7 +7,9 @@ trailed the own control by 0.147 cosine at the least, and by 0.443 at the
 median. So a clip nearer to another head's control is misplaced.
 
 If a head's control clip is itself the misplaced one, every other clip in that
-head is flagged.
+head is flagged. A head's only control clip is assumed to sit in the right
+folder: it is the reference for that head, so nothing can check it. A
+misplaced control clip alone in a new folder goes unnoticed.
 
 This module reads features files directly, without Head.load, because a
 misplaced clip can repeat a setting of its new head, and Head.load then
