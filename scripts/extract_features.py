@@ -31,15 +31,6 @@ and extraction finds it in any other frame. A clip that
 src/face_tweaker/clip_features.py does not count is a problem too, and
 extraction finds it before it writes the clip's file.
 
-After extraction, each new clip is compared with every head's control clip,
-to catch a clip recorded into the wrong head folder. src/face_tweaker/
-control_check.py says how. Such a clip moves to <recordings>/.bad_clips/HeadNN/,
-and its features file to <features>/.bad_clips/HeadNN/. Its extraction took
-minutes, so to put it right, move both into the right head folders. If the
-misplaced clip is a new head's control clip, the head's other new clips move
-too, so move them back. scripts/check_against_controls.py runs the same check
-on every extracted clip, but moves nothing.
-
 Usage: uv run scripts/extract_features.py <recordings_dir> <features_dir>
 Writes <features_dir>/HeadNN/<clip name>.npz per accepted clip.
 Exits with code 1 if any clip has a problem.
@@ -61,7 +52,6 @@ from bareface.analysis import FaceAnalyzer
 
 from face_tweaker.clip_features import ClipError
 from face_tweaker.clip_features import summarize_frames
-from face_tweaker.control_check import Controls
 from face_tweaker.division2_sliders import SLIDER_NAMES
 from face_tweaker.division2_sliders import SliderReadError
 from face_tweaker.division2_sliders import read_sliders
@@ -253,23 +243,6 @@ def extract(extraction: ClipExtraction):
     )
 
 
-def check_heads(features: Path, extractions: list[ClipExtraction]) -> int:
-    """Compare each extracted clip with every head's control clip, print each
-    problem, and add it to each misplaced clip. Return the number of heads
-    that the check cannot cover."""
-    if not extractions:
-        return 0
-    controls = Controls.load(features)
-    for problem in controls.problems:
-        print(problem)
-    by_file = {e.features: e for e in extractions}
-    misplaced, _ = controls.check_clips(sorted(by_file))
-    for out, problem in misplaced.items():
-        print(problem)
-        by_file[out].problems.append(ClipError(problem))
-    return len(controls.problems)
-
-
 def move_bad(root: Path, path: Path):
     """Move a clip or features file with a problem to the bad clips folder
     under root, keeping its head folder."""
@@ -297,7 +270,7 @@ def main():
             extraction.print_messages()
             extractions.append(extraction)
 
-    problems = check_heads(features, [e for e in extractions if not e.problems])
+    problems = 0
     for extraction in extractions:
         if extraction.problems:
             move_bad(recordings, extraction.video)

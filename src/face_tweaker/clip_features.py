@@ -83,15 +83,3 @@ def summarize_frames(name: str, frames) -> SliderFeatures:
 def load_clip(path: Path) -> SliderFeatures:
     """One clip's features. Raises ClipError when the clip does not count."""
     return summarize_frames(path.stem, np.load(path))
-
-
-def read_setting(path: Path) -> tuple[int, ...] | None:
-    """The setting that most frames with read sliders show, or None when no
-    frame was read. This reads only the slider arrays, so it is much faster
-    than load_clip. On a clip that load_clip accepts, it gives the same
-    setting."""
-    d = np.load(path)
-    values, counts = np.unique(d["sliders"][d["ok"]], axis=0, return_counts=True)
-    if len(values) == 0:
-        return None
-    return tuple(int(v) for v in values[np.argmax(counts)])
