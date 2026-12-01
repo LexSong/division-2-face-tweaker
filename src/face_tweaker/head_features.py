@@ -5,8 +5,11 @@ and clip names do not matter. A setting is a tuple of the 9 slider values, in
 the order of SLIDER_NAMES.
 """
 
+from functools import cached_property
 from pathlib import Path
 from typing import Self
+
+import numpy as np
 
 from face_tweaker.clip_features import ClipError
 from face_tweaker.clip_features import SliderFeatures
@@ -20,6 +23,11 @@ from face_tweaker.division2_sliders import SLIDER_NAMES
 HEAD_FOLDERS = "Head[0-9][0-9]"
 
 Setting = tuple[int, ...]
+
+# Idle animation axes removed from every vector before comparing. A head's
+# first 30 axes hold about 87% of its idle animation, and removing more risks
+# removing what makes the target recognizable.
+IDLE_ANIMATION_AXES = 30
 
 # The control setting: every slider at its centre.
 CONTROL: Setting = (SLIDER_CENTER,) * len(SLIDER_NAMES)
@@ -57,6 +65,25 @@ class Head:
         self.clips = clips
         if CONTROL not in clips:
             raise NoControlClip()
+
+    @cached_property
+    def _idle_animation_axes(self) -> np.ndarray:
+        """The main axes of the idle animation's spread in ArcFace, as rows,
+        from a PCA of the control clip's frames. The mouse stays untouched in
+        the control clip, so the face is fixed, and every change in ArcFace
+        comes from the idle animation. The idle animation is the same for
+        every head, but these axes are not: a head's own 60 axes capture 92%
+        of its idle animation, while 60 axes from the other heads capture
+        46%."""
+        frames = self.clips[CONTROL].arcface
+        _, _, vt = np.linalg.svd(frames - frames.mean(0), full_matrices=False)
+        return vt[:IDLE_ANIMATION_AXES]
+
+    def remove_idle_animation(self, array: np.ndarray) -> np.ndarray:
+        """array with its parts along the head's idle animation axes removed,
+        per row."""
+        axes = self._idle_animation_axes
+        return array - (array @ axes.T) @ axes
 
     def has_all_endpoint_clips(self) -> bool:
         """True when a clip holds every endpoint setting."""

@@ -57,8 +57,6 @@ from face_tweaker.head_features import Head
 from face_tweaker.head_features import Setting
 from face_tweaker.head_features import load_all_heads
 from face_tweaker.likeness import cosine
-from face_tweaker.likeness import idle_animation_axes
-from face_tweaker.likeness import remove_axes
 from face_tweaker.likeness import target_photos
 from face_tweaker.likeness import target_vector
 from face_tweaker.slider_model import slider_model
@@ -130,9 +128,8 @@ class TargetHead(BeautyHead):
     def __init__(self, head: Head, beauty: BeautyModel, best_beauty: float, target: np.ndarray, k: float):
         super().__init__(head, beauty, best_beauty)
         self.k = k
-        axes = idle_animation_axes(head.clips[CONTROL])
-        self.target = remove_axes(target, axes)
-        means = remove_axes(np.array([c.arcface.mean(0) for c in head.clips.values()]), axes)
+        self.target = head.remove_idle_animation(target)
+        means = head.remove_idle_animation(np.array([c.arcface.mean(0) for c in head.clips.values()]))
         self.arcface_model = slider_model().fit(np.array(self.recorded), means)
 
     def likeness(self, settings: np.ndarray) -> np.ndarray:
@@ -171,8 +168,9 @@ class ControlTargetHead(ControlHead):
     def __init__(self, head: Head, beauty: LinearRegression, best_beauty: float, target: np.ndarray, k: float):
         super().__init__(head, beauty, best_beauty)
         self.k = k
-        axes = idle_animation_axes(self.control)
-        self.measured_likeness = cosine(remove_axes(self.control.arcface.mean(0), axes), remove_axes(target, axes))
+        self.measured_likeness = cosine(
+            head.remove_idle_animation(self.control.arcface.mean(0)), head.remove_idle_animation(target)
+        )
 
     def score(self) -> float:
         return self.k * self.measured_likeness + super().score()
