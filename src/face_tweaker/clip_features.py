@@ -2,6 +2,8 @@
 
 A frame is good when its sliders were read and its face counts for ArcFace. A
 clip counts when its sliders stay the same over its good frames.
+scripts/extract_features.py applies these rules too, so a clip that does not
+count is rejected at extraction.
 """
 
 from dataclasses import dataclass
@@ -31,17 +33,8 @@ MIN_SLIDERS_READ = 0.95
 
 
 class ClipError(Exception):
-    """A clip that does not count."""
-
-
-class FewSlidersRead(ClipError):
-    def __init__(self, path: Path, read: float):
-        super().__init__(f"{path.stem}: sliders read in only {read:.0%} of frames")
-
-
-class SlidersChange(ClipError):
-    def __init__(self, path: Path):
-        super().__init__(f"{path.stem}: its sliders change during the clip")
+    """A clip that does not count. It holds only its message, so it can pass
+    from an extraction worker process to the main process."""
 
 
 @dataclass
@@ -64,25 +57,32 @@ def mode(arcface: np.ndarray, usable: np.ndarray) -> np.ndarray:
     return arcface[kept].mean(0)
 
 
-def good_frames(d) -> np.ndarray:
-    """Mask of the good frames in one clip's features: sliders read, a face
-    found, and its ArcFace within MODE_DISTANCE of the clip's mode."""
-    usable = d["ok"] & d["face"]
-    distance = np.linalg.norm(d["arcface"] - mode(d["arcface"], usable), axis=1)
+def good_frames(frames) -> np.ndarray:
+    """Mask of the good frames in one clip's per-frame arrays: sliders read, a
+    face found, and its ArcFace within MODE_DISTANCE of the clip's mode."""
+    usable = frames["ok"] & frames["face"]
+    distance = np.linalg.norm(frames["arcface"] - mode(frames["arcface"], usable), axis=1)
     return usable & (distance <= MODE_DISTANCE)
+
+
+def summarize_frames(name: str, frames) -> SliderFeatures:
+    """One clip's features, from its per-frame arrays: sliders, ok, face,
+    arcface and farl. Raises ClipError when the clip does not count."""
+    read = float(frames["ok"].mean())
+    if read < MIN_SLIDERS_READ:
+        raise ClipError(f"{name}: sliders read in only {read:.0%} of frames")
+    good = good_frames(frames)
+    values = np.unique(frames["sliders"][good], axis=0)
+    if len(values) != 1:
+        raise ClipError(f"{name}: its sliders change during the clip")
+    return SliderFeatures(
+        values[0], frames["arcface"][good].astype(np.float64), frames["farl"][good].astype(np.float64)
+    )
 
 
 def load_clip(path: Path) -> SliderFeatures:
     """One clip's features. Raises ClipError when the clip does not count."""
-    d = np.load(path)
-    read = float(d["ok"].mean())
-    if read < MIN_SLIDERS_READ:
-        raise FewSlidersRead(path, read)
-    good = good_frames(d)
-    values = np.unique(d["sliders"][good], axis=0)
-    if len(values) != 1:
-        raise SlidersChange(path)
-    return SliderFeatures(values[0], d["arcface"][good].astype(np.float64), d["farl"][good].astype(np.float64))
+    return summarize_frames(path.stem, np.load(path))
 
 
 def read_setting(path: Path) -> tuple[int, ...] | None:

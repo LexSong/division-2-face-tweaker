@@ -26,7 +26,9 @@ other clips one. A clip that fails gets no file and moves to
 
 A clip where the slider panel scrolls is rejected, because its rows are then
 not the first 9 sliders. The first pass catches this if it shows in one of
-its three frames, and extraction catches it in any other frame.
+its three frames, and extraction catches it in any other frame. Extraction
+also rejects a clip that src/face_tweaker/clip_features.py does not count,
+before it writes the clip's file.
 
 After extraction, each new clip is compared with every head's control clip,
 to catch a clip recorded into the wrong head folder. src/face_tweaker/
@@ -52,6 +54,8 @@ import cv2
 import numpy as np
 from bareface.analysis import FaceAnalyzer
 
+from face_tweaker.clip_features import ClipError
+from face_tweaker.clip_features import summarize_frames
 from face_tweaker.control_check import Controls
 from face_tweaker.division2_sliders import SLIDER_NAMES
 from face_tweaker.division2_sliders import PanelScrolledError
@@ -174,7 +178,8 @@ def split_clips(recordings: Path, clips: list) -> tuple[list, list]:
 
 def extract(video: Path, out: Path) -> str:
     """Write the per-frame file and return a summary line. Raises
-    PanelScrolledError if the panel scrolls."""
+    PanelScrolledError if the panel scrolls, and ClipError if the clip does
+    not count."""
     analyzer = FaceAnalyzer()
     farl = FaRL()
     cap = cv2.VideoCapture(str(video))
@@ -222,6 +227,7 @@ def extract(video: Path, out: Path) -> str:
         cap.release()
 
     arrays = {key: np.array(value) for key, value in rows.items()}
+    summarize_frames(video.stem, arrays)
     out.parent.mkdir(parents=True, exist_ok=True)
     np.savez(out, fps=fps, slider_names=np.array(SLIDER_NAMES), **arrays)
     seconds = time.perf_counter() - start
@@ -251,7 +257,7 @@ def main():
             try:
                 print(f"{label}: {future.result()}")
                 extracted[out] = video
-            except PanelScrolledError as e:
+            except (PanelScrolledError, ClipError) as e:
                 print(f"{label}: rejected: {e}")
                 move_bad(recordings, video)
                 problems += 1
