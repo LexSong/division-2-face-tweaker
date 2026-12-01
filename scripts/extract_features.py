@@ -281,13 +281,11 @@ def main():
             extraction.print_messages()
             finished_extractions.append(extraction)
 
-    problems = 0
     for extraction in finished_extractions:
         if extraction.problems:
             move_bad(recordings, extraction.video)
             if extraction.features.exists():
                 move_bad(features, extraction.features)
-            problems += 1
 
     # Each clip in a head folder has exactly one cache file: extraction makes
     # one for each new clip, or moves the clip away. So a break means a clip or
@@ -299,8 +297,7 @@ def main():
         print(f"{name.as_posix()}: clip without cache file")
     for name in sorted(cached - videos):
         print(f"{name.as_posix()}: cache file without clip")
-    problems += len(videos ^ cached)
-    if problems:
+    if any(e.problems for e in finished_extractions) or videos != cached:
         sys.exit(1)
 
 
