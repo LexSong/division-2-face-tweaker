@@ -31,6 +31,8 @@ and extraction finds it in any other frame. A clip that
 src/face_tweaker/clip_features.py does not count is a problem too, and
 extraction finds it before it writes the clip's file.
 
+New control clips are extracted before the other new clips.
+
 Usage: uv run scripts/extract_features.py <recordings_dir> <features_dir>
 Writes <features_dir>/HeadNN/<clip name>.npz per accepted clip.
 Exits with code 1 if any clip has a problem.
@@ -42,9 +44,7 @@ from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from dataclasses import field
-from functools import partial
 from pathlib import Path
-from typing import Self
 
 import cv2
 import numpy as np
@@ -92,21 +92,22 @@ class ClipExtraction:
 
     video: Path
     features: Path  # the clip's features file, which extraction writes
+    is_control: bool = False
     problems: list[Exception] = field(default_factory=list)
     messages: list[str] = field(default_factory=list)
 
-    def do(self, step: Callable[..., None], *args) -> Self:
-        """Run step(self, *args), unless the clip already has a problem. A
-        problem is an expected outcome, so its exception is kept in problems:
-        only a bug escapes. A worker process gets a copy of the extraction, so
-        this returns it."""
-        if not self.problems:
-            try:
-                step(self, *args)
-            except (SliderReadError, ClipError) as e:
-                self.problems.append(e)
-                self.messages.append(f"PROBLEM: {e}")
-        return self
+    def do[T](self, step: Callable[..., T], *args) -> T | None:
+        """Return step(self, *args), or None if the clip already has a problem
+        or the step finds one. A problem is an expected outcome, so its
+        exception is kept in problems: only a bug escapes."""
+        if self.problems:
+            return None
+        try:
+            return step(self, *args)
+        except (SliderReadError, ClipError) as e:
+            self.problems.append(e)
+            self.messages.append(f"PROBLEM: {e}")
+            return None
 
     def print_messages(self):
         """Print the messages, each after the clip's name, and clear them, so
@@ -140,7 +141,7 @@ def new_clips(recordings: Path, features: Path) -> list[ClipExtraction]:
     return extractions
 
 
-def get_clip_setting(cap: cv2.VideoCapture) -> tuple[int, ...]:
+def check_clip_setting(cap: cv2.VideoCapture) -> tuple[int, ...]:
     """The one slider setting that three frames of the clip show. Raises
     SliderReadError when a frame or its sliders cannot be read, or when the
     frames show different settings."""
@@ -164,17 +165,18 @@ def first_pass(extraction: ClipExtraction):
     try:
         frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
         seconds = frames / cap.get(cv2.CAP_PROP_FPS)
-        setting = get_clip_setting(cap)
+        setting = check_clip_setting(cap)
     finally:
         cap.release()
+    extraction.is_control = setting == CONTROL
 
     if seconds < MIN_SECONDS:
         raise ClipError(f"shorter than {MIN_SECONDS:.0f} s")
-    if setting == CONTROL and seconds < CONTROL_MIN_SECONDS:
+    if extraction.is_control and seconds < CONTROL_MIN_SECONDS:
         raise ClipError(f"control clip shorter than {CONTROL_MIN_SECONDS:.0f} s")
 
     line = f"{seconds:5.1f} s | {format_setting(setting)}"
-    if setting == CONTROL:
+    if extraction.is_control:
         line += " | control clip"
     else:
         line += " | ok"
@@ -243,6 +245,13 @@ def extract(extraction: ClipExtraction):
     )
 
 
+def extract_worker(extraction: ClipExtraction) -> ClipExtraction:
+    """Run in a worker process: extract the clip, unless it has a problem.
+    The worker gets a copy of the extraction, so this returns it."""
+    extraction.do(extract)
+    return extraction
+
+
 def move_bad(root: Path, path: Path):
     """Move a clip or features file with a problem to the bad clips folder
     under root, keeping its head folder."""
@@ -264,14 +273,16 @@ def main():
 
     print(f"{sum(not e.problems for e in extractions)} clips to extract")
     with ProcessPoolExecutor(max_workers=WORKERS) as pool:
-        results = pool.map(partial(ClipExtraction.do, step=extract), extractions)
-        extractions = []
-        for extraction in results:
+        finished_extractions = []
+        for extraction in pool.map(extract_worker, [e for e in extractions if e.is_control]):
             extraction.print_messages()
-            extractions.append(extraction)
+            finished_extractions.append(extraction)
+        for extraction in pool.map(extract_worker, [e for e in extractions if not e.is_control]):
+            extraction.print_messages()
+            finished_extractions.append(extraction)
 
     problems = 0
-    for extraction in extractions:
+    for extraction in finished_extractions:
         if extraction.problems:
             move_bad(recordings, extraction.video)
             if extraction.features.exists():
