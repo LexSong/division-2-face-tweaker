@@ -21,14 +21,15 @@ the start, in the middle, and half a second before the end, and prints each
 clip's length and its setting, or its problem. A clip passes only if all
 three agree, because the sliders must not move while recording, and if it is
 long enough. A control clip, every slider at 6, must cover two idle loops,
-other clips one. A clip that fails gets no file and moves to
-<recordings>/.bad_clips/HeadNN/, so it stops showing up on each run.
+other clips one. A clip with a problem gets no file. At the end of the run
+it moves to <recordings>/.bad_clips/HeadNN/, so it stops showing up on each
+run.
 
-A clip where the slider panel scrolls is rejected, because its rows are then
-not the first 9 sliders. The first pass catches this if it shows in one of
-its three frames, and extraction catches it in any other frame. Extraction
-also rejects a clip that src/face_tweaker/clip_features.py does not count,
-before it writes the clip's file.
+A scrolled slider panel is a problem, because its rows are then not the first
+9 sliders. The first pass finds it if it shows in one of its three frames,
+and extraction finds it in any other frame. A clip that
+src/face_tweaker/clip_features.py does not count is a problem too, and
+extraction finds it before it writes the clip's file.
 
 After extraction, each new clip is compared with every head's control clip,
 to catch a clip recorded into the wrong head folder. src/face_tweaker/
@@ -48,6 +49,8 @@ import sys
 import time
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures import as_completed
+from dataclasses import dataclass
+from dataclasses import field
 from pathlib import Path
 
 import cv2
@@ -90,8 +93,40 @@ MIN_SECONDS = 17.0
 CONTROL_MIN_SECONDS = 2 * MIN_SECONDS
 
 
+@dataclass
+class ClipExtraction:
+    """The record of one new clip's extraction. Each step adds the problems it
+    finds, and later steps skip a clip with problems. A problem is an expected
+    outcome, so it is data here, not an exception: only a bug raises."""
+
+    video: Path
+    features: Path  # the clip's features file, which extraction writes
+    setting: tuple[int, ...] = ()
+    problems: list[str] = field(default_factory=list)
+
+
+def clip_name(video: Path) -> str:
+    return f"{video.parent.name}/{video.name}"
+
+
 def format_setting(setting: tuple[int, ...]) -> str:
     return " ".join(str(v) for v in setting)
+
+
+def warn_misplaced(recordings: Path):
+    """Print each clip that sits outside the head folders."""
+    for video in sorted(recordings.glob("*.mp4")):
+        print(f"warning: {video.name} is not in a head folder, so it is not extracted")
+
+
+def new_clips(recordings: Path, features: Path) -> list[ClipExtraction]:
+    """An extraction for each clip without a features file yet."""
+    extractions = []
+    for video in sorted(recordings.glob(HEAD_CLIPS)):
+        out = features / video.parent.name / (video.stem + ".npz")
+        if not out.exists():
+            extractions.append(ClipExtraction(video, out))
+    return extractions
 
 
 def get_clip_setting(cap: cv2.VideoCapture) -> tuple[int, ...]:
@@ -111,72 +146,34 @@ def get_clip_setting(cap: cv2.VideoCapture) -> tuple[int, ...]:
     return settings.pop()
 
 
-def warn_misplaced(recordings: Path):
-    """Print each clip that sits outside the head folders."""
-    for video in sorted(recordings.glob("*.mp4")):
-        print(f"warning: {video.name} is not in a head folder, so it is not extracted")
+def first_pass(extraction: ClipExtraction):
+    """Read the clip's setting from three frames, check its length, and print
+    one line on it."""
+    cap = cv2.VideoCapture(str(extraction.video))
+    frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    seconds = frames / cap.get(cv2.CAP_PROP_FPS)
+    try:
+        extraction.setting = get_clip_setting(cap)
+    except SliderReadError as e:
+        extraction.problems.append(str(e))
+    cap.release()
+
+    if seconds < MIN_SECONDS:
+        extraction.problems.append(f"shorter than {MIN_SECONDS:.0f} s")
+    if extraction.setting == CONTROL and seconds < CONTROL_MIN_SECONDS:
+        extraction.problems.append(f"control clip shorter than {CONTROL_MIN_SECONDS:.0f} s")
+
+    line = f"{clip_name(extraction.video)} | {seconds:5.1f} s"
+    if extraction.problems:
+        line += f" | PROBLEM: {', '.join(extraction.problems)}"
+    elif extraction.setting == CONTROL:
+        line += f" | {format_setting(extraction.setting)} | control clip"
+    else:
+        line += f" | {format_setting(extraction.setting)} | ok"
+    print(line)
 
 
-def new_clips(recordings: Path, features: Path) -> list:
-    """(head folder name, video) for each clip not yet extracted."""
-    clips = []
-    for video in sorted(recordings.glob(HEAD_CLIPS)):
-        folder = video.parent.name
-        if not (features / folder / (video.stem + ".npz")).exists():
-            clips.append((folder, video))
-    return clips
-
-
-def move_bad(root: Path, path: Path):
-    """Move a clip or features file with a problem to the bad clips folder
-    under root, keeping its head folder."""
-    dest = root / BAD_CLIPS / path.parent.name / path.name
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    path.rename(dest)
-    print(f"moved to {dest}")
-
-
-def split_clips(recordings: Path, clips: list) -> tuple[list, list]:
-    """Read three frames of each new clip and print one line on it. Move each
-    clip with a problem to the bad clips folder. Return the control clips and
-    the other clips, as (head folder name, video)."""
-    controls = []
-    others = []
-    for folder, video in clips:
-        issues = []
-        setting: tuple[int, ...] = ()
-        cap = cv2.VideoCapture(str(video))
-        frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-        seconds = frames / cap.get(cv2.CAP_PROP_FPS)
-        try:
-            setting = get_clip_setting(cap)
-        except SliderReadError as e:
-            issues.append(str(e))
-        cap.release()
-
-        if seconds < MIN_SECONDS:
-            issues.append(f"shorter than {MIN_SECONDS:.0f} s")
-        if setting == CONTROL and seconds < CONTROL_MIN_SECONDS:
-            issues.append(f"control clip shorter than {CONTROL_MIN_SECONDS:.0f} s")
-
-        message = f"{folder} | {video.name} | {seconds:5.1f} s"
-        if issues:
-            message += f" | PROBLEM: {', '.join(issues)}"
-        elif setting == CONTROL:
-            message += f" | {format_setting(setting)} | control clip"
-            controls.append((folder, video))
-        else:
-            message += f" | {format_setting(setting)} | ok"
-            others.append((folder, video))
-        print(message)
-        # move_bad prints where the clip went, so it comes after the line that
-        # says why.
-        if issues:
-            move_bad(recordings, video)
-    return controls, others
-
-
-def extract(video: Path, out: Path) -> str:
+def measure(video: Path, out: Path) -> str:
     """Write the per-frame file and return a summary line. Raises
     PanelScrolledError if the panel scrolls, and ClipError if the clip does
     not count."""
@@ -234,45 +231,74 @@ def extract(video: Path, out: Path) -> str:
     return f"{frame_no} frames, {1000 * seconds / frame_no:.1f} ms per frame, face in {arrays['face'].sum()}"
 
 
+def extract(extraction: ClipExtraction) -> tuple[ClipExtraction, str]:
+    """Run in a worker process: write the clip's features file, and return the
+    extraction with the clip's line. A clip with a problem gets no file and an
+    empty line. The worker gets a copy, so it returns the extraction. It does
+    not print, because a worker's output would not keep its place among the
+    main process's lines."""
+    if extraction.problems:
+        return extraction, ""
+    line = clip_name(extraction.video)
+    try:
+        return extraction, f"{line}: {measure(extraction.video, extraction.features)}"
+    except (PanelScrolledError, ClipError) as e:
+        extraction.problems.append(str(e))
+        return extraction, f"{line}: PROBLEM: {e}"
+
+
+def check_heads(features: Path, extractions: list[ClipExtraction]) -> int:
+    """Compare each extracted clip with every head's control clip, print each
+    problem, and add it to each misplaced clip. Return the number of heads
+    that the check cannot cover."""
+    if not extractions:
+        return 0
+    controls = Controls.load(features)
+    for problem in controls.problems:
+        print(problem)
+    by_file = {e.features: e for e in extractions}
+    misplaced, _ = controls.check_clips(sorted(by_file))
+    for out, problem in misplaced.items():
+        print(problem)
+        by_file[out].problems.append(problem)
+    return len(controls.problems)
+
+
+def move_bad(root: Path, path: Path):
+    """Move a clip or features file with a problem to the bad clips folder
+    under root, keeping its head folder."""
+    dest = root / BAD_CLIPS / path.parent.name / path.name
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    path.rename(dest)
+    print(f"moved to {dest}")
+
+
 def main():
     recordings = Path(sys.argv[1])
     features = Path(sys.argv[2])
     warn_misplaced(recordings)
-    clips = new_clips(recordings, features)
-    print(f"{len(clips)} new clips")
+    extractions = new_clips(recordings, features)
+    print(f"{len(extractions)} new clips")
+    for extraction in extractions:
+        first_pass(extraction)
 
-    control_clips, other_clips = split_clips(recordings, clips)
-    jobs = [(video, features / folder / (video.stem + ".npz")) for folder, video in control_clips + other_clips]
-    problems = len(clips) - len(jobs)
-    if problems:
-        print(f"{problems} clips with a problem are moved to {BAD_CLIPS}")
-    print(f"{len(jobs)} clips to extract")
-
-    extracted = {}
+    print(f"{sum(not e.problems for e in extractions)} clips to extract")
     with ProcessPoolExecutor(max_workers=WORKERS) as pool:
-        futures = {pool.submit(extract, video, out): (video, out) for video, out in jobs}
+        futures = [pool.submit(extract, e) for e in extractions]
+        extractions = []
         for future in as_completed(futures):
-            video, out = futures[future]
-            label = f"{video.parent.name}/{video.name}"
-            try:
-                print(f"{label}: {future.result()}")
-                extracted[out] = video
-            except (PanelScrolledError, ClipError) as e:
-                print(f"{label}: rejected: {e}")
-                move_bad(recordings, video)
-                problems += 1
+            extraction, line = future.result()
+            if line:
+                print(line)
+            extractions.append(extraction)
 
-    if extracted:
-        controls = Controls.load(features)
-        for problem in controls.problems:
-            print(problem)
-        problems += len(controls.problems)
-        bad, _ = controls.check_clips(sorted(extracted))
-        for out, problem in bad.items():
-            print(problem)
-            move_bad(recordings, extracted[out])
-            move_bad(features, out)
-        problems += len(bad)
+    problems = check_heads(features, [e for e in extractions if not e.problems])
+    for extraction in extractions:
+        if extraction.problems:
+            move_bad(recordings, extraction.video)
+            if extraction.features.exists():
+                move_bad(features, extraction.features)
+            problems += 1
 
     # Each clip in a head folder has exactly one cache file: extraction makes
     # one for each new clip, or moves the clip away. So a break means a clip or
