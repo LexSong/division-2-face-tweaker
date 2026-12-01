@@ -47,11 +47,13 @@ Exits with code 1 if any clip has a problem.
 
 import sys
 import time
+from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
-from concurrent.futures import as_completed
 from dataclasses import dataclass
 from dataclasses import field
+from functools import partial
 from pathlib import Path
+from typing import Self
 
 import cv2
 import numpy as np
@@ -61,7 +63,6 @@ from face_tweaker.clip_features import ClipError
 from face_tweaker.clip_features import summarize_frames
 from face_tweaker.control_check import Controls
 from face_tweaker.division2_sliders import SLIDER_NAMES
-from face_tweaker.division2_sliders import PanelScrolledError
 from face_tweaker.division2_sliders import SliderReadError
 from face_tweaker.division2_sliders import read_sliders
 from face_tweaker.farl import FaRL
@@ -95,14 +96,34 @@ CONTROL_MIN_SECONDS = 2 * MIN_SECONDS
 
 @dataclass
 class ClipExtraction:
-    """The record of one new clip's extraction. Each step adds the problems it
-    finds, and later steps skip a clip with problems. A problem is an expected
-    outcome, so it is data here, not an exception: only a bug raises."""
+    """The record of one new clip's extraction. A worker process cannot print
+    in order, so a step adds its lines to messages, and the main process
+    prints them with print_messages."""
 
     video: Path
     features: Path  # the clip's features file, which extraction writes
-    setting: tuple[int, ...] = ()
-    problems: list[str] = field(default_factory=list)
+    problems: list[Exception] = field(default_factory=list)
+    messages: list[str] = field(default_factory=list)
+
+    def do(self, step: Callable[..., None], *args) -> Self:
+        """Run step(self, *args), unless the clip already has a problem. A
+        problem is an expected outcome, so its exception is kept in problems:
+        only a bug escapes. A worker process gets a copy of the extraction, so
+        this returns it."""
+        if not self.problems:
+            try:
+                step(self, *args)
+            except (SliderReadError, ClipError) as e:
+                self.problems.append(e)
+                self.messages.append(f"PROBLEM: {e}")
+        return self
+
+    def print_messages(self):
+        """Print the messages, each after the clip's name, and clear them, so
+        none prints twice."""
+        for message in self.messages:
+            print(f"{clip_name(self.video)}: {message}")
+        self.messages.clear()
 
 
 def clip_name(video: Path) -> str:
@@ -147,36 +168,35 @@ def get_clip_setting(cap: cv2.VideoCapture) -> tuple[int, ...]:
 
 
 def first_pass(extraction: ClipExtraction):
-    """Read the clip's setting from three frames, check its length, and print
-    one line on it."""
+    """Read the clip's setting from three frames, check its length, and add
+    its line to messages."""
     cap = cv2.VideoCapture(str(extraction.video))
-    frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-    seconds = frames / cap.get(cv2.CAP_PROP_FPS)
     try:
-        extraction.setting = get_clip_setting(cap)
-    except SliderReadError as e:
-        extraction.problems.append(str(e))
-    cap.release()
+        frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        seconds = frames / cap.get(cv2.CAP_PROP_FPS)
+        setting = get_clip_setting(cap)
+    finally:
+        cap.release()
 
     if seconds < MIN_SECONDS:
-        extraction.problems.append(f"shorter than {MIN_SECONDS:.0f} s")
-    if extraction.setting == CONTROL and seconds < CONTROL_MIN_SECONDS:
-        extraction.problems.append(f"control clip shorter than {CONTROL_MIN_SECONDS:.0f} s")
+        raise ClipError(f"shorter than {MIN_SECONDS:.0f} s")
+    if setting == CONTROL and seconds < CONTROL_MIN_SECONDS:
+        raise ClipError(f"control clip shorter than {CONTROL_MIN_SECONDS:.0f} s")
 
-    line = f"{clip_name(extraction.video)} | {seconds:5.1f} s"
-    if extraction.problems:
-        line += f" | PROBLEM: {', '.join(extraction.problems)}"
-    elif extraction.setting == CONTROL:
-        line += f" | {format_setting(extraction.setting)} | control clip"
+    line = f"{seconds:5.1f} s | {format_setting(setting)}"
+    if setting == CONTROL:
+        line += " | control clip"
     else:
-        line += f" | {format_setting(extraction.setting)} | ok"
-    print(line)
+        line += " | ok"
+    extraction.messages.append(line)
 
 
-def measure(video: Path, out: Path) -> str:
-    """Write the per-frame file and return a summary line. Raises
-    PanelScrolledError if the panel scrolls, and ClipError if the clip does
-    not count."""
+def extract(extraction: ClipExtraction):
+    """Write the clip's features file and add a summary line to messages.
+    Raises PanelScrolledError if the panel scrolls, and ClipError if the clip
+    does not count."""
+    video = extraction.video
+    out = extraction.features
     analyzer = FaceAnalyzer()
     farl = FaRL()
     cap = cv2.VideoCapture(str(video))
@@ -228,23 +248,9 @@ def measure(video: Path, out: Path) -> str:
     out.parent.mkdir(parents=True, exist_ok=True)
     np.savez(out, fps=fps, slider_names=np.array(SLIDER_NAMES), **arrays)
     seconds = time.perf_counter() - start
-    return f"{frame_no} frames, {1000 * seconds / frame_no:.1f} ms per frame, face in {arrays['face'].sum()}"
-
-
-def extract(extraction: ClipExtraction) -> tuple[ClipExtraction, str]:
-    """Run in a worker process: write the clip's features file, and return the
-    extraction with the clip's line. A clip with a problem gets no file and an
-    empty line. The worker gets a copy, so it returns the extraction. It does
-    not print, because a worker's output would not keep its place among the
-    main process's lines."""
-    if extraction.problems:
-        return extraction, ""
-    line = clip_name(extraction.video)
-    try:
-        return extraction, f"{line}: {measure(extraction.video, extraction.features)}"
-    except (PanelScrolledError, ClipError) as e:
-        extraction.problems.append(str(e))
-        return extraction, f"{line}: PROBLEM: {e}"
+    extraction.messages.append(
+        f"{frame_no} frames, {1000 * seconds / frame_no:.1f} ms per frame, face in {arrays['face'].sum()}"
+    )
 
 
 def check_heads(features: Path, extractions: list[ClipExtraction]) -> int:
@@ -260,7 +266,7 @@ def check_heads(features: Path, extractions: list[ClipExtraction]) -> int:
     misplaced, _ = controls.check_clips(sorted(by_file))
     for out, problem in misplaced.items():
         print(problem)
-        by_file[out].problems.append(problem)
+        by_file[out].problems.append(ClipError(problem))
     return len(controls.problems)
 
 
@@ -280,16 +286,15 @@ def main():
     extractions = new_clips(recordings, features)
     print(f"{len(extractions)} new clips")
     for extraction in extractions:
-        first_pass(extraction)
+        extraction.do(first_pass)
+        extraction.print_messages()
 
     print(f"{sum(not e.problems for e in extractions)} clips to extract")
     with ProcessPoolExecutor(max_workers=WORKERS) as pool:
-        futures = [pool.submit(extract, e) for e in extractions]
+        results = pool.map(partial(ClipExtraction.do, step=extract), extractions)
         extractions = []
-        for future in as_completed(futures):
-            extraction, line = future.result()
-            if line:
-                print(line)
+        for extraction in results:
+            extraction.print_messages()
             extractions.append(extraction)
 
     problems = check_heads(features, [e for e in extractions if not e.problems])
