@@ -9,9 +9,11 @@ on these files in seconds instead of decoding video.
 Recordings sit in one folder per head type, named Head00 to Head19, under
 the NVIDIA app's folder for the game. The folder name gives the head type, so
 clips keep the names the NVIDIA app gives them. The feature cache mirrors that:
-<features>/HeadNN/<clip name>.npz. A new clip is one in a head folder without
-a cache file. Earlier extractions are reused. A clip left outside the head
-folders gets a warning, so it can be moved into one.
+each clip in a head folder has exactly one <features>/HeadNN/<clip name>.npz.
+A new clip is one in a head folder without a cache file. Earlier extractions
+are reused. A clip left outside the head folders gets a warning, so it can be
+moved into one. The last step reports each clip or cache file that breaks the
+mirror, and moves nothing.
 
 A first pass reads three frames per new clip, so it reports in seconds,
 before minutes of extraction. It reads the slider values half a second after
@@ -265,6 +267,18 @@ def main():
             move_bad(recordings, extracted[out])
             move_bad(features, out)
         problems += len(bad)
+
+    # Each clip in a head folder has exactly one cache file: extraction makes
+    # one for each new clip, or moves the clip away. So a break means a clip or
+    # cache file was moved or deleted by hand. Report it, but move nothing: a
+    # wrong recordings path would make every cache file look orphaned.
+    videos = {v.relative_to(recordings).with_suffix("") for v in recordings.glob(HEAD_CLIPS)}
+    cached = {p.relative_to(features).with_suffix("") for p in features.glob(f"{HEAD_FOLDERS}/*.npz")}
+    for name in sorted(videos - cached):
+        print(f"{name.as_posix()}: clip without cache file")
+    for name in sorted(cached - videos):
+        print(f"{name.as_posix()}: cache file without clip")
+    problems += len(videos ^ cached)
     if problems:
         sys.exit(1)
 
