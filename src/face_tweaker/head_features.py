@@ -12,7 +12,7 @@ from typing import Self
 import numpy as np
 
 from face_tweaker.clip_features import CONTROL
-from face_tweaker.clip_features import SliderFeatures
+from face_tweaker.clip_features import ClipFeatures
 from face_tweaker.clip_features import load_clip
 from face_tweaker.division2_sliders import SLIDER_CENTER
 from face_tweaker.division2_sliders import SLIDER_MAX
@@ -57,7 +57,7 @@ class Head:
     """One head type's clips, by setting. Raises NoControlClip when no clip
     has every slider at 6."""
 
-    def __init__(self, name: str, clips: dict[tuple[int, ...], SliderFeatures]):
+    def __init__(self, name: str, clips: dict[tuple[int, ...], ClipFeatures]):
         self.name = name
         self.clips = clips
         if CONTROL not in clips:
@@ -91,7 +91,7 @@ class Head:
         clips = {}
         for path in sorted(folder.glob("*.npz")):
             clip = load_clip(path)
-            setting = tuple(int(v) for v in clip.sliders)
+            setting = clip.setting
             if setting in clips:
                 raise DuplicateSetting(path, setting)
             clips[setting] = clip

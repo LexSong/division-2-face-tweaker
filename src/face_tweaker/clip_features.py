@@ -49,10 +49,10 @@ class ClipError(Exception):
 
 
 @dataclass
-class SliderFeatures:
-    """One slider setting and the features measured at it."""
+class ClipFeatures:
+    """One clip's slider setting and the features measured at it."""
 
-    sliders: np.ndarray  # slider values, the same in every good frame
+    setting: tuple[int, ...]  # slider values, the same in every good frame
     arcface_mean: np.ndarray  # mean ArcFace of the good frames
     farl_mean: np.ndarray  # mean FaRL of the good frames
     # A control clip's idle animation axes: the rows of an SVD of its good
@@ -79,7 +79,7 @@ def good_frames(frames) -> np.ndarray:
     return usable & (distance <= MODE_DISTANCE)
 
 
-def summarize_frames(name: str, frames) -> SliderFeatures:
+def summarize_frames(name: str, frames) -> ClipFeatures:
     """One clip's features, from its per-frame arrays: sliders, ok, face,
     arcface and farl. Raises ClipError when the clip does not count."""
     read = float(frames["ok"].mean())
@@ -91,32 +91,36 @@ def summarize_frames(name: str, frames) -> SliderFeatures:
         raise ClipError(f"{name}: its sliders change during the clip")
     arcface = frames["arcface"][good].astype(np.float64)
     farl = frames["farl"][good].astype(np.float64)
+    setting = tuple(int(v) for v in values[0])
     axes = None
-    if tuple(int(v) for v in values[0]) == CONTROL:
+    if setting == CONTROL:
         _, _, axes = np.linalg.svd(arcface - arcface.mean(0), full_matrices=False)
-    return SliderFeatures(values[0], arcface.mean(0), farl.mean(0), axes)
+    return ClipFeatures(setting, arcface.mean(0), farl.mean(0), axes)
 
 
-def save_clip(path: Path, clip: SliderFeatures):
+# save_clip and load_clip store the setting under the key "sliders", its name
+# when data/features was extracted. Renaming the key makes every features
+# file unreadable until all clips are extracted again, about 1.5 h.
+def save_clip(path: Path, clip: ClipFeatures):
     path.parent.mkdir(parents=True, exist_ok=True)
     if clip.idle_animation_axes is None:
-        np.savez(path, sliders=clip.sliders, arcface_mean=clip.arcface_mean, farl_mean=clip.farl_mean)
+        np.savez(path, sliders=np.array(clip.setting), arcface_mean=clip.arcface_mean, farl_mean=clip.farl_mean)
     else:
         np.savez(
             path,
-            sliders=clip.sliders,
+            sliders=np.array(clip.setting),
             arcface_mean=clip.arcface_mean,
             farl_mean=clip.farl_mean,
             idle_animation_axes=clip.idle_animation_axes,
         )
 
 
-def load_clip(path: Path) -> SliderFeatures:
+def load_clip(path: Path) -> ClipFeatures:
     d = np.load(path)
     axes = None
     if "idle_animation_axes" in d:
         axes = d["idle_animation_axes"]
-    return SliderFeatures(d["sliders"], d["arcface_mean"], d["farl_mean"], axes)
+    return ClipFeatures(tuple(int(v) for v in d["sliders"]), d["arcface_mean"], d["farl_mean"], axes)
 
 
 def features_clip_name(path: Path) -> str:
