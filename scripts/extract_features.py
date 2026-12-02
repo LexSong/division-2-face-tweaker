@@ -128,14 +128,6 @@ class ClipExtraction:
         self.messages.clear()
         return lines
 
-    @property
-    def features(self) -> Path:
-        """The clip's features file, which extraction writes. Its suffix
-        depends on is_control, which the first pass sets."""
-        if self.is_control:
-            return self.features_dir / (self.video.stem + CONTROL_SUFFIX)
-        return self.features_dir / (self.video.stem + OTHER_SUFFIX)
-
 
 def clip_name(video: Path) -> str:
     return f"{video.parent.name}/{video.name}"
@@ -275,7 +267,8 @@ def extract_control(extraction: ClipExtraction):
     messages. Raises PanelScrolledError if the panel scrolls, and ClipError if
     the clip does not count."""
     seconds, frames = time_call(extract_features, extraction.video)
-    save_clip(extraction.features, summarize_frames(extraction.video.stem, frames))
+    clip = summarize_frames(extraction.video.stem, frames)
+    save_clip(extraction.features_dir / (extraction.video.stem + CONTROL_SUFFIX), clip)
     count = len(frames["face"])
     extraction.messages.append(
         f"{count} frames, {1000 * seconds / count:.1f} ms per frame, face in {frames['face'].sum()}"
@@ -287,7 +280,8 @@ def extract_other(extraction: ClipExtraction):
     summary line to messages. Raises PanelScrolledError if the panel scrolls,
     and ClipError if the clip does not count."""
     seconds, frames = time_call(extract_features, extraction.video)
-    save_clip(extraction.features, summarize_frames(extraction.video.stem, frames))
+    clip = summarize_frames(extraction.video.stem, frames)
+    save_clip(extraction.features_dir / (extraction.video.stem + OTHER_SUFFIX), clip)
     count = len(frames["face"])
     extraction.messages.append(
         f"{count} frames, {1000 * seconds / count:.1f} ms per frame, face in {frames['face'].sum()}"
