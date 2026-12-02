@@ -44,6 +44,7 @@ from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from dataclasses import field
 from pathlib import Path
+from typing import Self
 
 import cv2
 import numpy as np
@@ -107,6 +108,12 @@ class ClipExtraction:
             self.problems.append(e)
             self.messages.append(f"PROBLEM: {e}")
             return None
+
+    def do_worker(self, step: Callable[..., object], *args) -> Self:
+        """Run do in a worker process. The worker gets a copy of the
+        extraction, so this returns it."""
+        self.do(step, *args)
+        return self
 
     def print_messages(self):
         """Print the messages, each after the clip's name, and clear them, so
@@ -182,12 +189,9 @@ def first_pass(extraction: ClipExtraction):
     extraction.messages.append(line)
 
 
-def extract(extraction: ClipExtraction):
-    """Write the clip's features file and add a summary line to messages.
-    Raises PanelScrolledError if the panel scrolls, and ClipError if the clip
-    does not count."""
-    video = extraction.video
-    out = extraction.features
+def extract_features(video: Path) -> dict[str, np.ndarray]:
+    """The features of every frame of the video, by name, and its fps. Raises
+    PanelScrolledError if the panel scrolls."""
     analyzer = FaceAnalyzer()
     farl = FaRL()
     cap = cv2.VideoCapture(str(video))
@@ -200,8 +204,6 @@ def extract(extraction: ClipExtraction):
         "arcface": [],
         "farl": [],
     }
-    start = time.perf_counter()
-    frame_no = 0
     try:
         while True:
             ok, frame = cap.read()
@@ -230,25 +232,50 @@ def extract(extraction: ClipExtraction):
                 rows["face"].append(False)
                 rows["arcface"].append(np.full(512, np.nan, np.float32))
                 rows["farl"].append(np.full(512, np.nan, np.float32))
-            frame_no += 1
     finally:
         cap.release()
 
-    arrays = {key: np.array(value) for key, value in rows.items()}
-    summarize_frames(video.stem, arrays)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    np.savez(out, fps=fps, slider_names=np.array(SLIDER_NAMES), **arrays)
-    seconds = time.perf_counter() - start
+    frames = {key: np.array(value) for key, value in rows.items()}
+    frames["fps"] = np.array(fps)
+    return frames
+
+
+def time_call[T](f: Callable[..., T], *args) -> tuple[float, T]:
+    """The seconds that f(*args) takes, and its result."""
+    start = time.perf_counter()
+    result = f(*args)
+    return time.perf_counter() - start, result
+
+
+def save_features(features_file: Path, frames: dict[str, np.ndarray]):
+    features_file.parent.mkdir(parents=True, exist_ok=True)
+    np.savez(features_file, slider_names=np.array(SLIDER_NAMES), **frames)
+
+
+def extract_control(extraction: ClipExtraction):
+    """Write a control clip's features file, and add a summary line to
+    messages. Raises PanelScrolledError if the panel scrolls, and ClipError if
+    the clip does not count."""
+    seconds, frames = time_call(extract_features, extraction.video)
+    summarize_frames(extraction.video.stem, frames)
+    save_features(extraction.features, frames)
+    count = len(frames["face"])
     extraction.messages.append(
-        f"{frame_no} frames, {1000 * seconds / frame_no:.1f} ms per frame, face in {arrays['face'].sum()}"
+        f"{count} frames, {1000 * seconds / count:.1f} ms per frame, face in {frames['face'].sum()}"
     )
 
 
-def extract_worker(extraction: ClipExtraction) -> ClipExtraction:
-    """Run in a worker process: extract the clip, unless it has a problem.
-    The worker gets a copy of the extraction, so this returns it."""
-    extraction.do(extract)
-    return extraction
+def extract_other(extraction: ClipExtraction):
+    """Write the features file of a clip that is not a control clip, and add a
+    summary line to messages. Raises PanelScrolledError if the panel scrolls,
+    and ClipError if the clip does not count."""
+    seconds, frames = time_call(extract_features, extraction.video)
+    summarize_frames(extraction.video.stem, frames)
+    save_features(extraction.features, frames)
+    count = len(frames["face"])
+    extraction.messages.append(
+        f"{count} frames, {1000 * seconds / count:.1f} ms per frame, face in {frames['face'].sum()}"
+    )
 
 
 def move_bad(root: Path, path: Path):
@@ -273,10 +300,12 @@ def main(recordings: Path, features: Path):
     print(f"{sum(not e.problems for e in extractions)} clips to extract")
     with ProcessPoolExecutor(max_workers=WORKERS) as pool:
         finished_extractions = []
-        for extraction in pool.map(extract_worker, [e for e in extractions if e.is_control]):
+        for future in [pool.submit(e.do_worker, extract_control) for e in extractions if e.is_control]:
+            extraction = future.result()
             extraction.print_messages()
             finished_extractions.append(extraction)
-        for extraction in pool.map(extract_worker, [e for e in extractions if not e.is_control]):
+        for future in [pool.submit(e.do_worker, extract_other) for e in extractions if not e.is_control]:
+            extraction = future.result()
             extraction.print_messages()
             finished_extractions.append(extraction)
 
