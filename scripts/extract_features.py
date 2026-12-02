@@ -32,7 +32,14 @@ and extraction finds it in any other frame. A clip that
 src/face_tweaker/clip_features.py does not count is a problem too, and
 extraction finds it before it writes the clip's file.
 
-New control clips are extracted before the other new clips.
+New control clips are extracted before the other new clips. Then each other
+new clip is compared with every head's control clip, to catch a clip recorded
+into the wrong head folder. ArcFace measures identity, and moving one slider
+to 0 or 12 changes the face less than switching heads: on 287 clips, the
+nearest other head's control trailed the own head's control by 0.147 cosine
+at the least, and by 0.443 at the median. So a clip nearer to another head's
+control is a problem. To put it right, move the clip from .bad_clips into the
+right head folder, and run again.
 
 Usage: uv run scripts/extract_features.py <recordings_dir> <features_dir>
 Writes one features file per accepted clip.
@@ -58,7 +65,9 @@ from face_tweaker.clip_features import CONTROL
 from face_tweaker.clip_features import CONTROL_SUFFIX
 from face_tweaker.clip_features import OTHER_SUFFIX
 from face_tweaker.clip_features import ClipError
+from face_tweaker.clip_features import ClipFeatures
 from face_tweaker.clip_features import features_clip_name
+from face_tweaker.clip_features import load_clip
 from face_tweaker.clip_features import save_clip
 from face_tweaker.clip_features import summarize_frames
 from face_tweaker.division2_sliders import SliderReadError
@@ -66,6 +75,7 @@ from face_tweaker.division2_sliders import read_sliders
 from face_tweaker.farl import FaRL
 from face_tweaker.farl import crop_head
 from face_tweaker.head_features import HEAD_FOLDERS
+from face_tweaker.likeness import cosine
 
 # Clips in the head folders, relative to the recordings folder.
 HEAD_CLIPS = f"{HEAD_FOLDERS}/*.mp4"
@@ -275,12 +285,41 @@ def extract_control(extraction: ClipExtraction):
     )
 
 
+class HeadFolderChecker:
+    """Checks a clip against each head's control clip in a features folder."""
+
+    def __init__(self, features: Path):
+        # Each head's control clip's mean ArcFace, by head name.
+        self.controls: dict[str, np.ndarray] = {}
+        for path in sorted(features.glob(f"{HEAD_FOLDERS}/*{CONTROL_SUFFIX}")):
+            head = path.parent.name
+            if head in self.controls:
+                raise ValueError(f"{head}: more than one control clip")
+            self.controls[head] = load_clip(path).arcface_mean
+
+    def check(self, head: str, clip: ClipFeatures):
+        """Raise ClipError when the clip is nearer to another head's control
+        clip than to its own head's."""
+        own = cosine(self.controls[head], clip.arcface_mean)
+        other, other_head = max(
+            (cosine(m, clip.arcface_mean), name) for name, m in self.controls.items() if name != head
+        )
+        if other > own:
+            raise ClipError(f"nearer to {other_head}'s control clip ({other:.3f}) than to its own ({own:.3f})")
+
+
 def extract_other(extraction: ClipExtraction):
     """Write the features file of a clip that is not a control clip, and add a
     summary line to messages. Raises PanelScrolledError if the panel scrolls,
-    and ClipError if the clip does not count."""
+    and ClipError if the clip does not count or sits in the wrong head
+    folder."""
     seconds, frames = time_call(extract_features, extraction.video)
     clip = summarize_frames(extraction.video.stem, frames)
+    # HeadFolderChecker loads in about 30 ms, and a clip takes about a minute
+    # to extract. So each clip loads it here in the worker process, and no
+    # cache or copy from the main process can hold a stale set of controls.
+    checker = HeadFolderChecker(extraction.features_dir.parent)
+    checker.check(extraction.video.parent.name, clip)
     save_clip(extraction.features_dir / (extraction.video.stem + OTHER_SUFFIX), clip)
     count = len(frames["face"])
     extraction.messages.append(
