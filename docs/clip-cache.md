@@ -58,4 +58,6 @@ recovers from it, so the next run starts from a known state.
    clips from the first pass. This runs before any long extraction.
 4. Extract the new control clips.
 5. Extract the other new clips, and compare each with every head's control
-   clip, to catch a clip recorded into the wrong head folder.
+   clip, to catch a clip recorded into the wrong head folder. A new clip in
+   <recordings> itself moves into the head folder of the nearest control
+   clip instead.

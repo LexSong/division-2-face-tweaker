@@ -11,10 +11,10 @@ Recordings sit in one folder per head type, named Head00 to Head19, under
 the NVIDIA app's folder for the game. The folder name gives the head type, so
 clips keep the names the NVIDIA app gives them. The feature cache mirrors that:
 each clip in a head folder has exactly one features file in
-<features>/HeadNN/. A new clip is one in a head folder without a cache file. Earlier extractions
-are reused. A clip left outside the head folders gets a warning, so it can be
-moved into one. The last step reports each clip or cache file that breaks the
-mirror, and moves nothing.
+<features>/HeadNN/. A new clip is one in a head folder without a cache file,
+or one in the recordings folder itself. Earlier extractions are reused. The
+last step reports each clip or cache file that breaks the mirror, and moves
+nothing.
 
 A first pass reads three frames per new clip, so it reports in seconds,
 before minutes of extraction. It reads the slider values half a second after
@@ -40,6 +40,13 @@ nearest other head's control trailed the own head's control by 0.147 cosine
 at the least, and by 0.443 at the median. So a clip nearer to another head's
 control is a problem. To put it right, move the clip from .bad_clips into the
 right head folder, and run again.
+
+A clip in the recordings folder itself has no head yet, so the same
+comparison sorts it: it moves into the head folder of the nearest control
+clip. But a clip whose head has no control clip yet would land in the wrong
+head, so the nearest control must beat the next by SORT_MARGIN, or the clip
+is a problem. A control clip there is a problem too, because only the user
+knows which head it shows.
 
 Usage: uv run scripts/extract_features.py <recordings_dir> <features_dir>
 Writes one features file per accepted clip.
@@ -99,6 +106,10 @@ MIN_SECONDS = 17.0
 # head's idle animation axes.
 CONTROL_MIN_SECONDS = 2 * MIN_SECONDS
 
+# A clip's own head's control beats the next head's by 0.147 cosine at the
+# least. A smaller margin leaves room for a clip that sits farther out.
+SORT_MARGIN = 0.1
+
 
 # The exceptions that mark a clip as having a problem. A problem is an
 # expected outcome, so it is kept with the clip: any other exception is a bug.
@@ -112,8 +123,9 @@ class ClipExtraction:
     prints them with pop_messages."""
 
     video: Path
-    features_dir: Path  # the head folder that the clip's features file goes in
+    features: Path
     is_control: bool = False
+    head: str | None = None  # None until a clip from the recordings folder itself is sorted
     problems: list[Exception] = field(default_factory=list)
     messages: list[str] = field(default_factory=list)
 
@@ -147,21 +159,18 @@ def format_setting(setting: tuple[int, ...]) -> str:
     return " ".join(str(v) for v in setting)
 
 
-def warn_misplaced(recordings: Path):
-    """Print each clip that sits outside the head folders."""
-    for video in sorted(recordings.glob("*.mp4")):
-        print(f"warning: {video.name} is not in a head folder, so it is not extracted")
-
-
 def new_clips(recordings: Path, features: Path) -> list[ClipExtraction]:
-    """An extraction for each clip without a features file yet."""
+    """An extraction for each clip without a features file yet, and for each
+    clip in the recordings folder itself."""
     extractions = []
     for video in sorted(recordings.glob(HEAD_CLIPS)):
         folder = features / video.parent.name
         control = folder / (video.stem + CONTROL_SUFFIX)
         other = folder / (video.stem + OTHER_SUFFIX)
         if not control.exists() and not other.exists():
-            extractions.append(ClipExtraction(video, folder))
+            extractions.append(ClipExtraction(video, features, head=video.parent.name))
+    for video in sorted(recordings.glob("*.mp4")):
+        extractions.append(ClipExtraction(video, features))
     return extractions
 
 
@@ -198,6 +207,8 @@ def first_pass(extraction: ClipExtraction):
         raise ClipError(f"shorter than {MIN_SECONDS:.0f} s")
     if extraction.is_control and seconds < CONTROL_MIN_SECONDS:
         raise ClipError(f"control clip shorter than {CONTROL_MIN_SECONDS:.0f} s")
+    if extraction.is_control and extraction.head is None:
+        raise ClipError("control clip outside a head folder")
 
     line = f"{seconds:5.1f} s | {format_setting(setting)}"
     if extraction.is_control:
@@ -278,7 +289,8 @@ def extract_control(extraction: ClipExtraction):
     the clip does not count."""
     seconds, frames = time_call(extract_features, extraction.video)
     clip = summarize_frames(extraction.video.stem, frames)
-    save_clip(extraction.features_dir / (extraction.video.stem + CONTROL_SUFFIX), clip)
+    assert extraction.head is not None, "first_pass rejects a control clip outside a head folder"
+    save_clip(extraction.features / extraction.head / (extraction.video.stem + CONTROL_SUFFIX), clip)
     count = len(frames["face"])
     extraction.messages.append(
         f"{count} frames, {1000 * seconds / count:.1f} ms per frame, face in {frames['face'].sum()}"
@@ -297,30 +309,61 @@ class HeadFolderChecker:
                 raise ValueError(f"{head}: more than one control clip")
             self.controls[head] = load_clip(path).arcface_mean
 
+    def score_heads(self, clip: ClipFeatures) -> dict[str, float]:
+        """The cosine between each head's control clip and the clip, by head
+        name."""
+        return {name: cosine(m, clip.arcface_mean) for name, m in self.controls.items()}
+
     def check(self, head: str, clip: ClipFeatures):
         """Raise ClipError when the clip is nearer to another head's control
         clip than to its own head's."""
-        own = cosine(self.controls[head], clip.arcface_mean)
-        other, other_head = max(
-            (cosine(m, clip.arcface_mean), name) for name, m in self.controls.items() if name != head
-        )
-        if other > own:
-            raise ClipError(f"nearer to {other_head}'s control clip ({other:.3f}) than to its own ({own:.3f})")
+        scores = self.score_heads(clip)
+        own_score = scores.pop(head)
+        other_head = max(scores, key=scores.__getitem__)
+        other_score = scores[other_head]
+        if other_score > own_score:
+            raise ClipError(
+                f"nearer to {other_head}'s control clip ({other_score:.3f}) than to its own ({own_score:.3f})"
+            )
+
+    def find_head(self, clip: ClipFeatures) -> str:
+        """The head whose control clip is nearest to the clip. Raises
+        ClipError when it does not beat the next head by SORT_MARGIN."""
+        scores = self.score_heads(clip)
+        best_head = max(scores, key=scores.__getitem__)
+        best_score = scores.pop(best_head)
+        second_head = max(scores, key=scores.__getitem__)
+        second_score = scores[second_head]
+        if best_score - second_score < SORT_MARGIN:
+            raise ClipError(
+                f"no head stands out: {best_head} ({best_score:.3f}), then {second_head} ({second_score:.3f})"
+            )
+        return best_head
 
 
 def extract_other(extraction: ClipExtraction):
     """Write the features file of a clip that is not a control clip, and add a
-    summary line to messages. Raises PanelScrolledError if the panel scrolls,
-    and ClipError if the clip does not count or sits in the wrong head
-    folder."""
+    summary line to messages. A clip from the recordings folder itself first
+    moves into the head folder it belongs to. Raises PanelScrolledError if the
+    panel scrolls, and ClipError if the clip does not count, sits in the wrong
+    head folder, or matches no head clearly."""
     seconds, frames = time_call(extract_features, extraction.video)
     clip = summarize_frames(extraction.video.stem, frames)
     # HeadFolderChecker loads in about 30 ms, and a clip takes about a minute
     # to extract. So each clip loads it here in the worker process, and no
     # cache or copy from the main process can hold a stale set of controls.
-    checker = HeadFolderChecker(extraction.features_dir.parent)
-    checker.check(extraction.video.parent.name, clip)
-    save_clip(extraction.features_dir / (extraction.video.stem + OTHER_SUFFIX), clip)
+    checker = HeadFolderChecker(extraction.features)
+    if extraction.head is None:
+        extraction.head = checker.find_head(clip)
+        # The clip moves before its features file is written. So a crash in
+        # between leaves a clip without a features file, which the next run
+        # extracts again.
+        dest = extraction.video.parent / extraction.head / extraction.video.name
+        extraction.video = extraction.video.rename(dest)
+        extraction.messages.append(f"sorted into {extraction.head}")
+    else:
+        checker.check(extraction.head, clip)
+    save_clip(extraction.features / extraction.head / (extraction.video.stem + OTHER_SUFFIX), clip)
     count = len(frames["face"])
     extraction.messages.append(
         f"{count} frames, {1000 * seconds / count:.1f} ms per frame, face in {frames['face'].sum()}"
@@ -329,8 +372,8 @@ def extract_other(extraction: ClipExtraction):
 
 def move_bad(root: Path, path: Path):
     """Move a clip or features file with a problem to the bad clips folder
-    under root, keeping its head folder."""
-    dest = root / BAD_CLIPS / path.parent.name / path.name
+    under root, keeping its head folder, if it has one."""
+    dest = root / BAD_CLIPS / path.relative_to(root)
     dest.parent.mkdir(parents=True, exist_ok=True)
     path.rename(dest)
     print(f"moved to {dest}")
@@ -339,7 +382,6 @@ def move_bad(root: Path, path: Path):
 def main(recordings: Path, features: Path):
     """Check each new clip, then extract the features of the clips that
     pass."""
-    warn_misplaced(recordings)
     clips = new_clips(recordings, features)
     print(f"{len(clips)} new clips")
 

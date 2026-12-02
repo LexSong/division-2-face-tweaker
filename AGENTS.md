@@ -14,7 +14,7 @@ Propose only offline analysis of recordings. The user records with the NVIDIA ap
 
 ## Recording rules
 
-- Clips go in `C:/Users/LexSong/Videos/NVIDIA/Tom Clancy's The Division 2/HeadNN/`. The game window is 16:9 and clips are 1280x720, 60 fps. 4K files were too large, and 720p reads the same.
+- Clips go in `C:/Users/LexSong/Videos/NVIDIA/Tom Clancy's The Division 2/`. A control clip must go in its head folder `HeadNN/` there, by hand. Extraction sorts the other clips into head folders. The game window is 16:9 and clips are 1280x720, 60 fps. 4K files were too large, and 720p reads the same.
 - One fixed slider setting per clip. The sliders must not move during a clip.
 - Do not steer the head with the mouse. A steered clip gave worse idle animation axes than a plain idle clip.
 - The idle animation loops every ~17.5 s, so a clip needs at least one full loop.
@@ -30,7 +30,7 @@ Propose only offline analysis of recordings. The user records with the NVIDIA ap
    - `uv run scripts/fit_heads.py data/features data/targets/<target>`
 
    `just fit data/targets/<target>` runs both.
-4. Record the suggestion as one clip in the same head folder, then refit. Repeat until the predicted change is too small to be worth a clip. The user decides when.
+4. Record the suggestion as one clip, then refit. Repeat until the predicted change is too small to be worth a clip. The user decides when.
 
 Recording time is the user's main cost, so record endpoint clips only for the 3-4 heads that rank highest for the target.
 
