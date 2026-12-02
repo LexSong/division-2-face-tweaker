@@ -1,56 +1,30 @@
 """Check each new clip, then measure every frame of the clips that pass and
-cache the results.
+cache the results. docs/clip-cache.md holds the cache layout, its rules, and
+the steps of one run.
 
 Per frame this measures the slider values read from the panel, and two
 embeddings of the best face that bareface's SCRFD finds: ArcFace, and FaRL of
-the whole head. It saves only a summary of the good frames, which
-docs/clip-cache.md describes. Later steps then run on these files in seconds
-instead of decoding video.
-
-Recordings sit in one folder per head type, named Head00 to Head19, under
-the NVIDIA app's folder for the game. The folder name gives the head type, so
-clips keep the names the NVIDIA app gives them. The feature cache mirrors that:
-each clip in a head folder has exactly one features file in
-<features>/HeadNN/. A new clip is one in a head folder without a cache file,
-or one in the recordings folder itself. Earlier extractions are reused. The
-last step reports each clip or cache file that breaks the mirror, and moves
-nothing.
+the whole head. It saves only a summary of the good frames. Later steps then
+run on these files in seconds instead of decoding video.
 
 A first pass reads three frames per new clip, so it reports in seconds,
 before minutes of extraction. It reads the slider values half a second after
-the start, in the middle, and half a second before the end, and prints each
-clip's length and its setting, or its problem. A clip passes only if all
-three agree, because the sliders must not move while recording, and if it is
-long enough. A control clip, every slider at 6, must cover two idle loops,
-other clips one. A clip with a problem gets no file. At the end of the run
-it moves to <recordings>/.bad_clips/, into its head folder there if it has
-one, so it stops showing up on each run.
+the start, in the middle, and half a second before the end. A clip passes
+only if all three agree, because the sliders must not move while recording,
+and if it is long enough. A control clip, every slider at 6, must cover two
+idle loops, other clips one.
 
 A scrolled slider panel is a problem, because its rows are then not the first
 9 sliders. The first pass finds it if it shows in one of its three frames,
-and extraction finds it in any other frame. A clip that
-src/face_tweaker/clip_features.py does not count is a problem too, and
-extraction finds it before it writes the clip's file.
+and extraction finds it in any other frame.
 
-New control clips are extracted before the other new clips. Then each other
-new clip is compared with every head's control clip, to catch a clip recorded
-into the wrong head folder. ArcFace measures identity, and moving one slider
-to 0 or 12 changes the face less than switching heads: on 287 clips, the
-nearest other head's control trailed the own head's control by 0.147 cosine
-at the least, and by 0.443 at the median. So a clip nearer to another head's
-control is a problem. To put it right, move the clip from .bad_clips into the
-right head folder, and run again.
-
-A clip in the recordings folder itself has no head yet, so the same
-comparison sorts it: it moves into the head folder of the nearest control
-clip. But a clip whose head has no control clip yet would land in the wrong
-head, so the nearest control must beat the next by SORT_MARGIN, or the clip
-is a problem. A control clip there is a problem too, because only the user
-knows which head it shows.
-
-Loading a head stops on a second clip at one setting, so such a clip is a
-problem. The first pass checks a clip in a head folder against its head's
-cache, and a clip from the recordings folder is checked once it has a head.
+ArcFace measures identity, and moving one slider to 0 or 12 changes the face
+less than switching heads: on 287 clips, the nearest other head's control
+trailed the own head's control by 0.147 cosine at the least, and by 0.443 at
+the median. So a clip nearer to another head's control sits in the wrong head
+folder, and a clip from the recordings folder itself belongs to the head of
+the nearest control. A control clip cannot be sorted this way, because only
+the user knows which head it shows.
 
 Usage: uv run scripts/extract_features.py <recordings_dir> <features_dir>
 Writes one features file per accepted clip.
@@ -112,8 +86,10 @@ MIN_SECONDS = 17.0
 # head's idle animation axes.
 CONTROL_MIN_SECONDS = 2 * MIN_SECONDS
 
-# A clip's own head's control beats the next head's by 0.147 cosine at the
-# least. A smaller margin leaves room for a clip that sits farther out.
+# A clip whose head has no control clip yet would be sorted into the nearest
+# other head. So the nearest control must beat the next by this much. The real
+# gap, in the module docstring, is larger, so 0.1 leaves room for a clip that
+# sits farther out.
 SORT_MARGIN = 0.1
 
 

@@ -36,14 +36,18 @@ src/face_tweaker/clip_features.py needs every clip extracted again, about
 ## Rules
 
 1. A clip without its features file is new, and the next run extracts it. A
-   features file in an older format counts as missing.
-2. A features file without its clip stops the run before any work, and the
-   run removes nothing. The user then deletes the features file or puts the
-   clip back. The run never removes it by itself, because a wrong
-   recordings path would make every cache file look stale.
+   features file in an older format stops any script that reads it. The run
+   never replaces it by itself. So after a format change, the user moves the
+   old cache away and extracts every clip again, about 1.5 h.
+2. A features file without its clip is reported at the end of the run, which
+   then exits with code 1. The run never removes it by itself, because a
+   wrong recordings path would make every cache file look stale. The user
+   then deletes the features file or puts the clip back.
 3. A head folder with clips must hold exactly one control clip, every slider
    at 6. Without it the head has no idle animation axes, and every fit on that
-   head is wrong. So every script that reads the head stops on this.
+   head is wrong. So a fit leaves such a head out, and extraction makes a
+   new clip in it a clip problem. A clip moves back from .bad_clips at no
+   cost, so extraction does not stop before the run to check this.
 4. A head holds at most one clip per setting, because a fit reads a head's
    clips by setting. A new clip at a taken setting is a clip problem, so
    extraction never writes its features file.
@@ -53,18 +57,16 @@ recovers from it, so the next run starts from a known state.
 
 ## One extraction run
 
-1. Stop on rule 2.
-2. First pass on each new clip: read its setting from three frames, check
+1. First pass on each new clip: read its setting from three frames, check
    its length, and check rule 4 for a clip in a head folder. A clip with a
    problem moves to <recordings>/.bad_clips/ at the end of the run, into its
    head folder there if it has one.
-3. Stop on rule 3. Known clips give their setting from the cache, and new
-   clips from the first pass. This runs before any long extraction.
-4. Extract the new control clips, and file each.
-5. Extract the other new clips, and compare each with every head's control
+2. Extract the new control clips, and file each.
+3. Extract the other new clips, and compare each with every head's control
    clip, to catch a clip recorded into the wrong head folder. A new clip in
    <recordings> itself gets the head of the nearest control clip instead.
    Then file each.
+4. Move the clips with a problem, and report each break of rule 2.
 
 Filing a clip checks rule 4, moves a clip from <recordings> itself into its
 head folder, and writes the features file. Four workers extract at once, so
