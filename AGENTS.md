@@ -34,6 +34,10 @@ Propose only offline analysis of recordings. The user records with the NVIDIA ap
 
 Recording time is the user's main cost, so record endpoint clips only for the 3-4 heads that rank highest for the target.
 
+## Clip cache
+
+Clips are ground truth, and `data/features` is only a cache of them. So a missing cache file is rebuilt, but a broken head stops the run. `docs/clip-cache.md` holds the design and the rules.
+
 ## Measurement rules
 
 - Measure faces with ArcFace (buffalo_l w600k_r50). MediaPipe 3D points and 3DDFA_V2 followed the sliders 3-5x worse, so do not propose them again. bareface's SCRFD places the ArcFace crop.
