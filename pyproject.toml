@@ -8,6 +8,7 @@ dependencies = [
   "numpy>=2.5.4",
   "open-clip-torch>=4.2.2",
   "opencv-contrib-python>=5.0.0.93",
+  "pillow>=13.0.0",
   "pyarrow>=26.0.1",
   "scikit-learn>=1.9.1",
   "torch>=2.14.1",

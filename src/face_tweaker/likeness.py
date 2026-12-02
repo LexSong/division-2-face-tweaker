@@ -8,6 +8,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 from bareface.analysis import FaceAnalyzer
+from PIL import Image
+from PIL import ImageOps
 
 
 def target_photos(path: Path) -> list[Path]:
@@ -22,9 +24,12 @@ def target_vector(photos: list[Path]) -> np.ndarray:
     analyzer = FaceAnalyzer()
     vectors = []
     for photo in photos:
-        image = cv2.imread(str(photo))
-        if image is None:
-            raise ValueError(f"cannot read {photo}")
+        # The OpenCV wheel cannot decode AVIF, so Pillow reads the photo.
+        # cv2.imread turned photos by their EXIF orientation, so exif_transpose
+        # keeps that.
+        with Image.open(photo) as file:
+            rgb = np.asarray(ImageOps.exif_transpose(file).convert("RGB"))
+        image = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
         faces = analyzer.analyze(image, embedding=True)
         if not faces:
             raise ValueError(f"no face in {photo}")
