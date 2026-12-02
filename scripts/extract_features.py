@@ -51,6 +51,7 @@ import cv2
 import numpy as np
 import typer
 from bareface.analysis import FaceAnalyzer
+from tqdm import tqdm
 
 from face_tweaker.clip_features import ClipError
 from face_tweaker.clip_features import summarize_frames
@@ -89,7 +90,7 @@ CONTROL_MIN_SECONDS = 2 * MIN_SECONDS
 class ClipExtraction:
     """The record of one new clip's extraction. A worker process cannot print
     in order, so a step adds its lines to messages, and the main process
-    prints them with print_messages."""
+    prints them with pop_messages."""
 
     video: Path
     features: Path  # the clip's features file, which extraction writes
@@ -116,12 +117,13 @@ class ClipExtraction:
         self.do(step, *args)
         return self
 
-    def print_messages(self):
-        """Print the messages, each after the clip's name, and clear them, so
-        none prints twice."""
-        for message in self.messages:
-            print(f"{clip_name(self.video)}: {message}")
+    def pop_messages(self) -> list[str]:
+        """The messages, each after the clip's name. Clears them, because a
+        worker gets a copy of the record, and lines left in it would come
+        back a second time."""
+        lines = [f"{clip_name(self.video)}: {message}" for message in self.messages]
         self.messages.clear()
+        return lines
 
 
 def clip_name(video: Path) -> str:
@@ -303,18 +305,26 @@ def main(recordings: Path, features: Path):
     print(f"{len(extractions)} new clips")
     for extraction in extractions:
         extraction.do(first_pass)
-        extraction.print_messages()
+        for line in extraction.pop_messages():
+            print(line)
 
     print(f"{sum(not e.problems for e in extractions)} clips to extract")
-    with ProcessPoolExecutor(max_workers=WORKERS) as pool:
+    with (
+        ProcessPoolExecutor(max_workers=WORKERS) as pool,
+        tqdm(total=len(extractions), unit="clip", disable=not extractions) as bar,
+    ):
         finished_extractions = []
         for future in [pool.submit(e.do_worker, extract_control) for e in extractions if e.is_control]:
             extraction = future.result()
-            extraction.print_messages()
+            for line in extraction.pop_messages():
+                bar.write(line)
+            bar.update()
             finished_extractions.append(extraction)
         for future in [pool.submit(e.do_worker, extract_other) for e in extractions if not e.is_control]:
             extraction = future.result()
-            extraction.print_messages()
+            for line in extraction.pop_messages():
+                bar.write(line)
+            bar.update()
             finished_extractions.append(extraction)
 
     for extraction in finished_extractions:
