@@ -43,6 +43,7 @@ from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from dataclasses import field
+from functools import cache
 from pathlib import Path
 from typing import Self
 
@@ -189,11 +190,18 @@ def first_pass(extraction: ClipExtraction):
     extraction.messages.append(line)
 
 
+@cache
+def load_models() -> tuple[FaceAnalyzer, FaRL]:
+    """The face analyzer and FaRL. Loading them takes about 2.3 s, and a worker
+    process extracts many clips, so each worker loads them once. The main
+    process never calls this, so it loads no models."""
+    return FaceAnalyzer(), FaRL()
+
+
 def extract_features(video: Path) -> dict[str, np.ndarray]:
     """The features of every frame of the video, by name, and its fps. Raises
     PanelScrolledError if the panel scrolls."""
-    analyzer = FaceAnalyzer()
-    farl = FaRL()
+    analyzer, farl = load_models()
     cap = cv2.VideoCapture(str(video))
     fps = cap.get(cv2.CAP_PROP_FPS)
     rows = {
