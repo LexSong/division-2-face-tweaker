@@ -98,17 +98,16 @@ def summarize_frames(name: str, frames) -> ClipFeatures:
     return ClipFeatures(setting, arcface.mean(0), farl.mean(0), axes)
 
 
-# save_clip and load_clip store the setting under the key "sliders", its name
-# when data/features was extracted. Renaming the key makes every features
-# file unreadable until all clips are extracted again, about 1.5 h.
+# Renaming a key in save_clip and load_clip makes every features file
+# unreadable until all clips are extracted again, about 1.5 h.
 def save_clip(path: Path, clip: ClipFeatures):
     path.parent.mkdir(parents=True, exist_ok=True)
     if clip.idle_animation_axes is None:
-        np.savez(path, sliders=np.array(clip.setting), arcface_mean=clip.arcface_mean, farl_mean=clip.farl_mean)
+        np.savez(path, setting=np.array(clip.setting), arcface_mean=clip.arcface_mean, farl_mean=clip.farl_mean)
     else:
         np.savez(
             path,
-            sliders=np.array(clip.setting),
+            setting=np.array(clip.setting),
             arcface_mean=clip.arcface_mean,
             farl_mean=clip.farl_mean,
             idle_animation_axes=clip.idle_animation_axes,
@@ -120,7 +119,7 @@ def load_clip(path: Path) -> ClipFeatures:
     axes = None
     if "idle_animation_axes" in d:
         axes = d["idle_animation_axes"]
-    return ClipFeatures(tuple(int(v) for v in d["sliders"]), d["arcface_mean"], d["farl_mean"], axes)
+    return ClipFeatures(tuple(int(v) for v in d["setting"]), d["arcface_mean"], d["farl_mean"], axes)
 
 
 def features_clip_name(path: Path) -> str:
