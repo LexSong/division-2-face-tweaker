@@ -73,9 +73,10 @@ def beauty_penalty(beauty: np.ndarray, best_beauty: float) -> np.ndarray:
     return -(np.maximum(best_beauty - beauty, 0) ** 2)
 
 
-class BeautyHead:
-    """A fitted head, scored by beauty alone. Each method that takes settings
-    takes one row of slider values each."""
+class BeautyOptimizer:
+    """Scores the settings of a fitted head by beauty alone, and finds the
+    best one. Each method that takes settings takes one row of slider values
+    each."""
 
     def __init__(self, head: Head, beauty: BeautyModel, best_beauty: float):
         self.name = head.name
@@ -122,8 +123,9 @@ class BeautyHead:
         return f"beauty {next:.3f} ({next - best:+.3f})"
 
 
-class TargetHead(BeautyHead):
-    """A fitted head, scored by beauty and likeness to a target."""
+class LikenessOptimizer(BeautyOptimizer):
+    """Scores the settings of a fitted head by beauty and likeness to a
+    target, and finds the best one."""
 
     def __init__(self, head: Head, beauty: BeautyModel, best_beauty: float, target: np.ndarray, k: float):
         super().__init__(head, beauty, best_beauty)
@@ -144,8 +146,8 @@ class TargetHead(BeautyHead):
         return f"{super().summary()}, likeness {next:+.3f} ({next - best:+.3f})"
 
 
-class ControlHead:
-    """A head without all endpoint clips, scored by beauty alone, as measured
+class ControlBeautyScorer:
+    """Scores a head without all endpoint clips by beauty alone, as measured
     on its control clip."""
 
     def __init__(self, head: Head, beauty: LinearRegression, best_beauty: float):
@@ -161,8 +163,8 @@ class ControlHead:
         return f"beauty {self.measured_beauty:.3f}"
 
 
-class ControlTargetHead(ControlHead):
-    """A head without all endpoint clips, scored by beauty and likeness to a
+class ControlLikenessScorer(ControlBeautyScorer):
+    """Scores a head without all endpoint clips by beauty and likeness to a
     target, as measured on its control clip."""
 
     def __init__(self, head: Head, beauty: LinearRegression, best_beauty: float, target: np.ndarray, k: float):
@@ -198,20 +200,20 @@ def main(
     beauty_models = {h.name: BeautyModel(h, beauty) for h in fitted_heads}
     best_beauty = max(m.predict(m.best_setting) for m in beauty_models.values())
 
-    fitted: list[BeautyHead]
-    controls: list[ControlHead]
+    fitted: list[BeautyOptimizer]
+    controls: list[ControlBeautyScorer]
     if target is None:
         print("No target: beauty only")
-        fitted = [BeautyHead(h, beauty_models[h.name], best_beauty) for h in fitted_heads]
-        controls = [ControlHead(h, beauty, best_beauty) for h in unfitted_heads]
+        fitted = [BeautyOptimizer(h, beauty_models[h.name], best_beauty) for h in fitted_heads]
+        controls = [ControlBeautyScorer(h, beauty, best_beauty) for h in unfitted_heads]
     else:
         if k is None:
             k = DEFAULT_K
         photos = target_photos(target)
         print(f"Target: {target}, {len(photos)} photo(s), k {k}")
         vector = target_vector(photos)
-        fitted = [TargetHead(h, beauty_models[h.name], best_beauty, vector, k) for h in fitted_heads]
-        controls = [ControlTargetHead(h, beauty, best_beauty, vector, k) for h in unfitted_heads]
+        fitted = [LikenessOptimizer(h, beauty_models[h.name], best_beauty, vector, k) for h in fitted_heads]
+        controls = [ControlLikenessScorer(h, beauty, best_beauty, vector, k) for h in unfitted_heads]
     fitted.sort(key=lambda h: h.next_score(), reverse=True)
     controls.sort(key=lambda h: h.score(), reverse=True)
 
