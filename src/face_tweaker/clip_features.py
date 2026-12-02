@@ -1,4 +1,5 @@
-"""Load one clip's features, which scripts/extract_features.py caches.
+"""One clip's features, which scripts/extract_features.py summarizes from
+its frames and saves. docs/clip-cache.md says what the features file holds.
 
 A frame is good when its sliders were read and its face counts for ArcFace. A
 clip counts when its sliders stay the same over its good frames.
@@ -10,6 +11,16 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+
+from face_tweaker.division2_sliders import SLIDER_CENTER
+from face_tweaker.division2_sliders import SLIDER_NAMES
+
+# The control setting: every slider at its centre.
+CONTROL: tuple[int, ...] = (SLIDER_CENTER,) * len(SLIDER_NAMES)
+
+# The features file suffix of a control clip, and of any other clip.
+CONTROL_SUFFIX = ".control.npz"
+OTHER_SUFFIX = ".npz"
 
 # A frame is good when its ArcFace lies within this L2 distance of the clip's
 # mode. The idle loop turns the head to -40 degrees, and there ArcFace drifts
@@ -42,8 +53,11 @@ class SliderFeatures:
     """One slider setting and the features measured at it."""
 
     sliders: np.ndarray  # slider values, the same in every good frame
-    arcface: np.ndarray  # ArcFace of the good frames
-    farl: np.ndarray  # FaRL of the good frames
+    arcface_mean: np.ndarray  # mean ArcFace of the good frames
+    farl_mean: np.ndarray  # mean FaRL of the good frames
+    # A control clip's idle animation axes: the rows of an SVD of its good
+    # frames' ArcFace, largest first. None for any other clip.
+    idle_animation_axes: np.ndarray | None
 
 
 def mode(arcface: np.ndarray, usable: np.ndarray) -> np.ndarray:
@@ -75,11 +89,37 @@ def summarize_frames(name: str, frames) -> SliderFeatures:
     values = np.unique(frames["sliders"][good], axis=0)
     if len(values) != 1:
         raise ClipError(f"{name}: its sliders change during the clip")
-    return SliderFeatures(
-        values[0], frames["arcface"][good].astype(np.float64), frames["farl"][good].astype(np.float64)
-    )
+    arcface = frames["arcface"][good].astype(np.float64)
+    farl = frames["farl"][good].astype(np.float64)
+    axes = None
+    if tuple(int(v) for v in values[0]) == CONTROL:
+        _, _, axes = np.linalg.svd(arcface - arcface.mean(0), full_matrices=False)
+    return SliderFeatures(values[0], arcface.mean(0), farl.mean(0), axes)
+
+
+def save_clip(path: Path, clip: SliderFeatures):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if clip.idle_animation_axes is None:
+        np.savez(path, sliders=clip.sliders, arcface_mean=clip.arcface_mean, farl_mean=clip.farl_mean)
+    else:
+        np.savez(
+            path,
+            sliders=clip.sliders,
+            arcface_mean=clip.arcface_mean,
+            farl_mean=clip.farl_mean,
+            idle_animation_axes=clip.idle_animation_axes,
+        )
 
 
 def load_clip(path: Path) -> SliderFeatures:
-    """One clip's features. Raises ClipError when the clip does not count."""
-    return summarize_frames(path.stem, np.load(path))
+    d = np.load(path)
+    axes = None
+    if "idle_animation_axes" in d:
+        axes = d["idle_animation_axes"]
+    return SliderFeatures(d["sliders"], d["arcface_mean"], d["farl_mean"], axes)
+
+
+def features_clip_name(path: Path) -> str:
+    """The name of the clip that a features file belongs to. Clip names
+    contain dots, so Path.stem would keep ".control"."""
+    return path.name.removesuffix(CONTROL_SUFFIX).removesuffix(OTHER_SUFFIX)

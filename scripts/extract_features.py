@@ -1,16 +1,17 @@
 """Check each new clip, then measure every frame of the clips that pass and
 cache the results.
 
-Per frame this stores the slider values read from the panel, and two
+Per frame this measures the slider values read from the panel, and two
 embeddings of the best face that bareface's SCRFD finds: ArcFace, and FaRL of
-the whole head. Later steps then run
-on these files in seconds instead of decoding video.
+the whole head. It saves only a summary of the good frames, which
+docs/clip-cache.md describes. Later steps then run on these files in seconds
+instead of decoding video.
 
 Recordings sit in one folder per head type, named Head00 to Head19, under
 the NVIDIA app's folder for the game. The folder name gives the head type, so
 clips keep the names the NVIDIA app gives them. The feature cache mirrors that:
-each clip in a head folder has exactly one <features>/HeadNN/<clip name>.npz.
-A new clip is one in a head folder without a cache file. Earlier extractions
+each clip in a head folder has exactly one features file in
+<features>/HeadNN/. A new clip is one in a head folder without a cache file. Earlier extractions
 are reused. A clip left outside the head folders gets a warning, so it can be
 moved into one. The last step reports each clip or cache file that breaks the
 mirror, and moves nothing.
@@ -34,7 +35,7 @@ extraction finds it before it writes the clip's file.
 New control clips are extracted before the other new clips.
 
 Usage: uv run scripts/extract_features.py <recordings_dir> <features_dir>
-Writes <features_dir>/HeadNN/<clip name>.npz per accepted clip.
+Writes one features file per accepted clip.
 Exits with code 1 if any clip has a problem.
 """
 
@@ -53,14 +54,17 @@ import typer
 from bareface.analysis import FaceAnalyzer
 from tqdm import tqdm
 
+from face_tweaker.clip_features import CONTROL
+from face_tweaker.clip_features import CONTROL_SUFFIX
+from face_tweaker.clip_features import OTHER_SUFFIX
 from face_tweaker.clip_features import ClipError
+from face_tweaker.clip_features import features_clip_name
+from face_tweaker.clip_features import save_clip
 from face_tweaker.clip_features import summarize_frames
-from face_tweaker.division2_sliders import SLIDER_NAMES
 from face_tweaker.division2_sliders import SliderReadError
 from face_tweaker.division2_sliders import read_sliders
 from face_tweaker.farl import FaRL
 from face_tweaker.farl import crop_head
-from face_tweaker.head_features import CONTROL
 from face_tweaker.head_features import HEAD_FOLDERS
 
 # Clips in the head folders, relative to the recordings folder.
@@ -98,7 +102,7 @@ class ClipExtraction:
     prints them with pop_messages."""
 
     video: Path
-    features: Path  # the clip's features file, which extraction writes
+    features_dir: Path  # the head folder that the clip's features file goes in
     is_control: bool = False
     problems: list[Exception] = field(default_factory=list)
     messages: list[str] = field(default_factory=list)
@@ -124,6 +128,14 @@ class ClipExtraction:
         self.messages.clear()
         return lines
 
+    @property
+    def features(self) -> Path:
+        """The clip's features file, which extraction writes. Its suffix
+        depends on is_control, which the first pass sets."""
+        if self.is_control:
+            return self.features_dir / (self.video.stem + CONTROL_SUFFIX)
+        return self.features_dir / (self.video.stem + OTHER_SUFFIX)
+
 
 def clip_name(video: Path) -> str:
     return f"{video.parent.name}/{video.name}"
@@ -143,9 +155,11 @@ def new_clips(recordings: Path, features: Path) -> list[ClipExtraction]:
     """An extraction for each clip without a features file yet."""
     extractions = []
     for video in sorted(recordings.glob(HEAD_CLIPS)):
-        out = features / video.parent.name / (video.stem + ".npz")
-        if not out.exists():
-            extractions.append(ClipExtraction(video, out))
+        folder = features / video.parent.name
+        control = folder / (video.stem + CONTROL_SUFFIX)
+        other = folder / (video.stem + OTHER_SUFFIX)
+        if not control.exists() and not other.exists():
+            extractions.append(ClipExtraction(video, folder))
     return extractions
 
 
@@ -256,18 +270,12 @@ def time_call[T](f: Callable[..., T], *args) -> tuple[float, T]:
     return time.perf_counter() - start, result
 
 
-def save_features(features_file: Path, frames: dict[str, np.ndarray]):
-    features_file.parent.mkdir(parents=True, exist_ok=True)
-    np.savez(features_file, slider_names=np.array(SLIDER_NAMES), **frames)
-
-
 def extract_control(extraction: ClipExtraction):
     """Write a control clip's features file, and add a summary line to
     messages. Raises PanelScrolledError if the panel scrolls, and ClipError if
     the clip does not count."""
     seconds, frames = time_call(extract_features, extraction.video)
-    summarize_frames(extraction.video.stem, frames)
-    save_features(extraction.features, frames)
+    save_clip(extraction.features, summarize_frames(extraction.video.stem, frames))
     count = len(frames["face"])
     extraction.messages.append(
         f"{count} frames, {1000 * seconds / count:.1f} ms per frame, face in {frames['face'].sum()}"
@@ -279,8 +287,7 @@ def extract_other(extraction: ClipExtraction):
     summary line to messages. Raises PanelScrolledError if the panel scrolls,
     and ClipError if the clip does not count."""
     seconds, frames = time_call(extract_features, extraction.video)
-    summarize_frames(extraction.video.stem, frames)
-    save_features(extraction.features, frames)
+    save_clip(extraction.features, summarize_frames(extraction.video.stem, frames))
     count = len(frames["face"])
     extraction.messages.append(
         f"{count} frames, {1000 * seconds / count:.1f} ms per frame, face in {frames['face'].sum()}"
@@ -344,12 +351,12 @@ def main(recordings: Path, features: Path):
     # one for each new clip, or moves the clip away. So a break means a clip or
     # cache file was moved or deleted by hand. Report it, but move nothing: a
     # wrong recordings path would make every cache file look orphaned.
-    videos = {v.relative_to(recordings).with_suffix("") for v in recordings.glob(HEAD_CLIPS)}
-    cached = {p.relative_to(features).with_suffix("") for p in features.glob(f"{HEAD_FOLDERS}/*.npz")}
+    videos = {f"{v.parent.name}/{v.stem}" for v in recordings.glob(HEAD_CLIPS)}
+    cached = {f"{p.parent.name}/{features_clip_name(p)}" for p in features.glob(f"{HEAD_FOLDERS}/*{OTHER_SUFFIX}")}
     for name in sorted(videos - cached):
-        print(f"{name.as_posix()}: clip without cache file")
+        print(f"{name}: clip without cache file")
     for name in sorted(cached - videos):
-        print(f"{name.as_posix()}: cache file without clip")
+        print(f"{name}: cache file without clip")
     if any(e.problems for e in finished) or videos != cached:
         raise typer.Exit(1)
 

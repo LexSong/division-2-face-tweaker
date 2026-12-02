@@ -10,10 +10,10 @@ from pathlib import Path
 import numpy as np
 from sklearn.linear_model import LinearRegression
 
+from face_tweaker.clip_features import CONTROL
 from face_tweaker.clip_features import SliderFeatures
 from face_tweaker.division2_sliders import SLIDER_MAX
 from face_tweaker.division2_sliders import SLIDER_MIN
-from face_tweaker.head_features import CONTROL
 from face_tweaker.head_features import Head
 from face_tweaker.head_features import Setting
 from face_tweaker.slider_model import slider_model
@@ -35,8 +35,9 @@ def load_beauty() -> LinearRegression:
 
 
 def clip_beauty(clip: SliderFeatures, beauty: LinearRegression) -> float:
-    """A clip's beauty score: the mean score of its good frames."""
-    return float(beauty.predict(clip.farl).mean())
+    """A clip's beauty score: the mean score of its good frames. The model is
+    linear, so that is the score of their mean FaRL."""
+    return float(beauty.predict(clip.farl_mean[None])[0])
 
 
 class BeautyModel:

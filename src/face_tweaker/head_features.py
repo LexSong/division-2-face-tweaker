@@ -11,7 +11,7 @@ from typing import Self
 
 import numpy as np
 
-from face_tweaker.clip_features import ClipError
+from face_tweaker.clip_features import CONTROL
 from face_tweaker.clip_features import SliderFeatures
 from face_tweaker.clip_features import load_clip
 from face_tweaker.division2_sliders import SLIDER_CENTER
@@ -28,9 +28,6 @@ Setting = tuple[int, ...]
 # first 30 axes hold about 87% of its idle animation, and removing more risks
 # removing what makes the target recognizable.
 IDLE_ANIMATION_AXES = 30
-
-# The control setting: every slider at its centre.
-CONTROL: Setting = (SLIDER_CENTER,) * len(SLIDER_NAMES)
 
 # The endpoint settings: one slider at its minimum or maximum, every other
 # slider at its centre.
@@ -69,15 +66,14 @@ class Head:
     @cached_property
     def _idle_animation_axes(self) -> np.ndarray:
         """The main axes of the idle animation's spread in ArcFace, as rows,
-        from a PCA of the control clip's frames. The mouse stays untouched in
-        the control clip, so the face is fixed, and every change in ArcFace
-        comes from the idle animation. The idle animation is the same for
-        every head, but these axes are not: a head's own 60 axes capture 92%
-        of its idle animation, while 60 axes from the other heads capture
-        46%."""
-        frames = self.clips[CONTROL].arcface
-        _, _, vt = np.linalg.svd(frames - frames.mean(0), full_matrices=False)
-        return vt[:IDLE_ANIMATION_AXES]
+        from the control clip. The mouse stays untouched in the control clip,
+        so the face is fixed, and every change in ArcFace comes from the idle
+        animation. The idle animation is the same for every head, but these
+        axes are not: a head's own 60 axes capture 92% of its idle animation,
+        while 60 axes from the other heads capture 46%."""
+        axes = self.clips[CONTROL].idle_animation_axes
+        assert axes is not None
+        return axes[:IDLE_ANIMATION_AXES]
 
     def remove_idle_animation(self, array: np.ndarray) -> np.ndarray:
         """array with its parts along the head's idle animation axes removed,
@@ -91,8 +87,7 @@ class Head:
 
     @classmethod
     def load(cls, folder: Path) -> Self:
-        """The head in folder. Raises ClipError when one of its clips does not
-        count, and HeadError when the head does not load."""
+        """The head in folder. Raises HeadError when the head does not load."""
         clips = {}
         for path in sorted(folder.glob("*.npz")):
             clip = load_clip(path)
@@ -111,6 +106,6 @@ def load_all_heads(features: Path) -> tuple[list[Head], list[tuple[str, Exceptio
     for folder in sorted(features.glob(HEAD_FOLDERS)):
         try:
             heads.append(Head.load(folder))
-        except (ClipError, HeadError) as e:
+        except HeadError as e:
             ignored.append((folder.name, e))
     return heads, ignored

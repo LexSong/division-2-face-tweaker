@@ -49,10 +49,10 @@ from sklearn.linear_model import LinearRegression
 from face_tweaker.beauty import BeautyModel
 from face_tweaker.beauty import clip_beauty
 from face_tweaker.beauty import load_beauty
+from face_tweaker.clip_features import CONTROL
 from face_tweaker.division2_sliders import SLIDER_MAX
 from face_tweaker.division2_sliders import SLIDER_MIN
 from face_tweaker.division2_sliders import SLIDER_NAMES
-from face_tweaker.head_features import CONTROL
 from face_tweaker.head_features import Head
 from face_tweaker.head_features import Setting
 from face_tweaker.head_features import load_all_heads
@@ -129,7 +129,7 @@ class TargetHead(BeautyHead):
         super().__init__(head, beauty, best_beauty)
         self.k = k
         self.target = head.remove_idle_animation(target)
-        means = head.remove_idle_animation(np.array([c.arcface.mean(0) for c in head.clips.values()]))
+        means = head.remove_idle_animation(np.array([c.arcface_mean for c in head.clips.values()]))
         self.arcface_model = slider_model().fit(np.array(self.recorded), means)
 
     def likeness(self, settings: np.ndarray) -> np.ndarray:
@@ -169,7 +169,7 @@ class ControlTargetHead(ControlHead):
         super().__init__(head, beauty, best_beauty)
         self.k = k
         self.measured_likeness = cosine(
-            head.remove_idle_animation(self.control.arcface.mean(0)), head.remove_idle_animation(target)
+            head.remove_idle_animation(self.control.arcface_mean), head.remove_idle_animation(target)
         )
 
     def score(self) -> float:
