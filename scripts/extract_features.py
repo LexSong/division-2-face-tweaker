@@ -441,23 +441,20 @@ def main(recordings: Path, features: Path):
 
     # The other clips are checked against the control clips' features files,
     # so every control clip is filed before the first other clip starts.
+    phases = [
+        ("control clips", controls, extract_control),
+        ("other clips", others, extract_other),
+    ]
     with ProcessPoolExecutor(max_workers=WORKERS) as pool:
-        futures = [pool.submit(e.do, extract_control) for e in controls]
-        for future in tqdm(futures, desc="control clips", unit="clip", disable=not futures):
-            extraction = future.result()
-            if not extraction.problems:
-                extraction.do(file_clip)
-            for line in extraction.pop_messages():
-                tqdm.write(line)
-            finished.append(extraction)
-        futures = [pool.submit(e.do, extract_other) for e in others]
-        for future in tqdm(futures, desc="other clips", unit="clip", disable=not futures):
-            extraction = future.result()
-            if not extraction.problems:
-                extraction.do(file_clip)
-            for line in extraction.pop_messages():
-                tqdm.write(line)
-            finished.append(extraction)
+        for desc, extractions, step in phases:
+            futures = [pool.submit(e.do, step) for e in extractions]
+            for future in tqdm(futures, desc=desc, unit="clip", disable=not futures):
+                extraction = future.result()
+                if not extraction.problems:
+                    extraction.do(file_clip)
+                for line in extraction.pop_messages():
+                    tqdm.write(line)
+                finished.append(extraction)
 
     for extraction in finished:
         if extraction.problems:
