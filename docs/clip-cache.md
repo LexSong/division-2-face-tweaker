@@ -44,6 +44,9 @@ src/face_tweaker/clip_features.py needs every clip extracted again, about
 3. A head folder with clips must hold exactly one control clip, every slider
    at 6. Without it the head has no idle animation axes, and every fit on that
    head is wrong. So every script that reads the head stops on this.
+4. A head holds at most one clip per setting, because a fit reads a head's
+   clips by setting. A new clip at a taken setting is a clip problem, so
+   extraction never writes its features file.
 
 A hard error stops the script. It never becomes a clip problem, and nothing
 recovers from it, so the next run starts from a known state.
@@ -51,13 +54,19 @@ recovers from it, so the next run starts from a known state.
 ## One extraction run
 
 1. Stop on rule 2.
-2. First pass on each new clip: read its setting from three frames, and check
-   its length. A clip with a problem moves to <recordings>/.bad_clips/HeadNN/
-   at the end of the run.
+2. First pass on each new clip: read its setting from three frames, check
+   its length, and check rule 4 for a clip in a head folder. A clip with a
+   problem moves to <recordings>/.bad_clips/ at the end of the run, into its
+   head folder there if it has one.
 3. Stop on rule 3. Known clips give their setting from the cache, and new
    clips from the first pass. This runs before any long extraction.
-4. Extract the new control clips.
+4. Extract the new control clips, and file each.
 5. Extract the other new clips, and compare each with every head's control
    clip, to catch a clip recorded into the wrong head folder. A new clip in
-   <recordings> itself moves into the head folder of the nearest control
-   clip instead.
+   <recordings> itself gets the head of the nearest control clip instead.
+   Then file each.
+
+Filing a clip checks rule 4, moves a clip from <recordings> itself into its
+head folder, and writes the features file. Four workers extract at once, so
+two could each find a setting free. So workers only extract, and the main
+process files the clips, one at a time.

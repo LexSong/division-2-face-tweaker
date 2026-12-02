@@ -23,8 +23,8 @@ clip's length and its setting, or its problem. A clip passes only if all
 three agree, because the sliders must not move while recording, and if it is
 long enough. A control clip, every slider at 6, must cover two idle loops,
 other clips one. A clip with a problem gets no file. At the end of the run
-it moves to <recordings>/.bad_clips/HeadNN/, so it stops showing up on each
-run.
+it moves to <recordings>/.bad_clips/, into its head folder there if it has
+one, so it stops showing up on each run.
 
 A scrolled slider panel is a problem, because its rows are then not the first
 9 sliders. The first pass finds it if it shows in one of its three frames,
@@ -47,6 +47,10 @@ clip. But a clip whose head has no control clip yet would land in the wrong
 head, so the nearest control must beat the next by SORT_MARGIN, or the clip
 is a problem. A control clip there is a problem too, because only the user
 knows which head it shows.
+
+Loading a head stops on a second clip at one setting, so such a clip is a
+problem. The first pass checks a clip in a head folder against its head's
+cache, and a clip from the recordings folder is checked once it has a head.
 
 Usage: uv run scripts/extract_features.py <recordings_dir> <features_dir>
 Writes one features file per accepted clip.
@@ -82,6 +86,8 @@ from face_tweaker.division2_sliders import read_sliders
 from face_tweaker.farl import FaRL
 from face_tweaker.farl import crop_head
 from face_tweaker.head_features import HEAD_FOLDERS
+from face_tweaker.head_features import DuplicateSetting
+from face_tweaker.head_features import Setting
 from face_tweaker.likeness import cosine
 
 # Clips in the head folders, relative to the recordings folder.
@@ -113,19 +119,25 @@ SORT_MARGIN = 0.1
 
 # The exceptions that mark a clip as having a problem. A problem is an
 # expected outcome, so it is kept with the clip: any other exception is a bug.
-PROBLEMS = (SliderReadError, ClipError)
+PROBLEMS = (SliderReadError, ClipError, DuplicateSetting)
 
 
 @dataclass
 class ClipExtraction:
     """The record of one new clip's extraction. A worker process cannot print
     in order, so a step adds its lines to messages, and the main process
-    prints them with pop_messages."""
+    prints them with pop_messages.
+
+    Four workers run at once, so two of them could each find a head without
+    a clip at some setting, and both file a clip there. So a worker only
+    computes, and leaves the clip's summary in clip_features. The main
+    process then files each clip, one at a time."""
 
     video: Path
-    features: Path
+    features_dir: Path
     is_control: bool = False
     head: str | None = None  # None until a clip from the recordings folder itself is sorted
+    clip_features: ClipFeatures | None = None
     problems: list[Exception] = field(default_factory=list)
     messages: list[str] = field(default_factory=list)
 
@@ -133,11 +145,11 @@ class ClipExtraction:
         self.problems.append(problem)
         self.messages.append(f"PROBLEM: {problem}")
 
-    def do_worker(self, step: Callable[[Self], object]) -> Self:
-        """Run step in a worker process, and keep a problem it finds. The
-        worker gets a copy of the extraction, so this returns it."""
+    def do(self, step: Callable[..., object], *args) -> Self:
+        """Run step, and keep a problem it finds. A worker process gets a copy
+        of the extraction, so this returns it."""
         try:
-            step(self)
+            step(self, *args)
         except PROBLEMS as e:
             self.add_problem(e)
         return self
@@ -191,9 +203,19 @@ def check_clip_setting(cap: cv2.VideoCapture) -> tuple[int, ...]:
     return settings.pop()
 
 
+def check_setting_free(head_folder: Path, video: Path, setting: Setting):
+    """Raise DuplicateSetting when a features file in head_folder already
+    holds setting. Only the main process writes features files, one at a
+    time, so the files on disk include every clip filed in this run."""
+    if any(load_clip(p).setting == setting for p in head_folder.glob("*.npz")):
+        raise DuplicateSetting(video, setting)
+
+
 def first_pass(extraction: ClipExtraction):
-    """Read the clip's setting from three frames, check its length, and add
-    its line to messages."""
+    """Read the clip's setting from three frames, check its length, check
+    that its head has no clip at that setting yet, and add its line to
+    messages. A clip from the recordings folder has no head yet, so
+    file_clip checks it later."""
     cap = cv2.VideoCapture(str(extraction.video))
     try:
         frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
@@ -209,6 +231,8 @@ def first_pass(extraction: ClipExtraction):
         raise ClipError(f"control clip shorter than {CONTROL_MIN_SECONDS:.0f} s")
     if extraction.is_control and extraction.head is None:
         raise ClipError("control clip outside a head folder")
+    if extraction.head is not None:
+        check_setting_free(extraction.features_dir / extraction.head, extraction.video, setting)
 
     line = f"{seconds:5.1f} s | {format_setting(setting)}"
     if extraction.is_control:
@@ -284,13 +308,11 @@ def time_call[T](f: Callable[..., T], *args) -> tuple[float, T]:
 
 
 def extract_control(extraction: ClipExtraction):
-    """Write a control clip's features file, and add a summary line to
+    """Summarize a control clip into clip_features, and add a summary line to
     messages. Raises PanelScrolledError if the panel scrolls, and ClipError if
     the clip does not count."""
     seconds, frames = time_call(extract_features, extraction.video)
-    clip = summarize_frames(extraction.video.stem, frames)
-    assert extraction.head is not None, "first_pass rejects a control clip outside a head folder"
-    save_clip(extraction.features / extraction.head / (extraction.video.stem + CONTROL_SUFFIX), clip)
+    extraction.clip_features = summarize_frames(extraction.video.stem, frames)
     count = len(frames["face"])
     extraction.messages.append(
         f"{count} frames, {1000 * seconds / count:.1f} ms per frame, face in {frames['face'].sum()}"
@@ -342,32 +364,48 @@ class HeadFolderChecker:
 
 
 def extract_other(extraction: ClipExtraction):
-    """Write the features file of a clip that is not a control clip, and add a
-    summary line to messages. A clip from the recordings folder itself first
-    moves into the head folder it belongs to. Raises PanelScrolledError if the
-    panel scrolls, and ClipError if the clip does not count, sits in the wrong
-    head folder, or matches no head clearly."""
+    """Summarize a clip that is not a control clip into clip_features, and add a
+    summary line to messages. A clip from the recordings folder itself gets
+    the head it belongs to. Raises PanelScrolledError if the panel scrolls,
+    and ClipError if the clip does not count, sits in the wrong head folder,
+    or matches no head clearly."""
     seconds, frames = time_call(extract_features, extraction.video)
     clip = summarize_frames(extraction.video.stem, frames)
     # HeadFolderChecker loads in about 30 ms, and a clip takes about a minute
     # to extract. So each clip loads it here in the worker process, and no
     # cache or copy from the main process can hold a stale set of controls.
-    checker = HeadFolderChecker(extraction.features)
+    checker = HeadFolderChecker(extraction.features_dir)
     if extraction.head is None:
         extraction.head = checker.find_head(clip)
-        # The clip moves before its features file is written. So a crash in
-        # between leaves a clip without a features file, which the next run
-        # extracts again.
-        dest = extraction.video.parent / extraction.head / extraction.video.name
-        extraction.video = extraction.video.rename(dest)
-        extraction.messages.append(f"sorted into {extraction.head}")
     else:
         checker.check(extraction.head, clip)
-    save_clip(extraction.features / extraction.head / (extraction.video.stem + OTHER_SUFFIX), clip)
+    extraction.clip_features = clip
     count = len(frames["face"])
     extraction.messages.append(
         f"{count} frames, {1000 * seconds / count:.1f} ms per frame, face in {frames['face'].sum()}"
     )
+
+
+def file_clip(extraction: ClipExtraction):
+    """Write the clip's features file into its head folder. A clip from the
+    recordings folder itself first moves into that head folder. Raises
+    DuplicateSetting when the head already has a clip at the clip's
+    setting."""
+    clip = extraction.clip_features
+    head = extraction.head
+    assert clip is not None and head is not None, "a worker sets both, or adds a problem"
+    check_setting_free(extraction.features_dir / head, extraction.video, clip.setting)
+    if extraction.video.parent.name != head:
+        # The clip moves before its features file is written. So a crash in
+        # between leaves a clip without a features file, which the next run
+        # extracts again.
+        extraction.video = extraction.video.rename(extraction.video.parent / head / extraction.video.name)
+        extraction.messages.append(f"sorted into {head}")
+    if extraction.is_control:
+        suffix = CONTROL_SUFFIX
+    else:
+        suffix = OTHER_SUFFIX
+    save_clip(extraction.features_dir / head / (extraction.video.stem + suffix), clip)
 
 
 def move_bad(root: Path, path: Path):
@@ -391,10 +429,7 @@ def main(recordings: Path, features: Path):
     controls = []
     others = []
     for extraction in clips:
-        try:
-            first_pass(extraction)
-        except PROBLEMS as e:
-            extraction.add_problem(e)
+        extraction.do(first_pass)
         for line in extraction.pop_messages():
             print(line)
         if extraction.problems:
@@ -404,16 +439,22 @@ def main(recordings: Path, features: Path):
         else:
             others.append(extraction)
 
+    # The other clips are checked against the control clips' features files,
+    # so every control clip is filed before the first other clip starts.
     with ProcessPoolExecutor(max_workers=WORKERS) as pool:
-        futures = [pool.submit(e.do_worker, extract_control) for e in controls]
+        futures = [pool.submit(e.do, extract_control) for e in controls]
         for future in tqdm(futures, desc="control clips", unit="clip", disable=not futures):
             extraction = future.result()
+            if not extraction.problems:
+                extraction.do(file_clip)
             for line in extraction.pop_messages():
                 tqdm.write(line)
             finished.append(extraction)
-        futures = [pool.submit(e.do_worker, extract_other) for e in others]
+        futures = [pool.submit(e.do, extract_other) for e in others]
         for future in tqdm(futures, desc="other clips", unit="clip", disable=not futures):
             extraction = future.result()
+            if not extraction.problems:
+                extraction.do(file_clip)
             for line in extraction.pop_messages():
                 tqdm.write(line)
             finished.append(extraction)
