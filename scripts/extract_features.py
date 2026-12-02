@@ -338,7 +338,9 @@ class HeadFolderChecker:
 
     def check(self, head: str, clip: ClipFeatures):
         """Raise ClipError when the clip is nearer to another head's control
-        clip than to its own head's."""
+        clip than to its own head's, or when its head has no control clip."""
+        if head not in self.controls:
+            raise ClipError(f"{head} has no control clip")
         scores = self.score_heads(clip)
         own_score = scores.pop(head)
         other_head = max(scores, key=scores.__getitem__)
