@@ -153,14 +153,14 @@ class ControlBeautyScorer:
     def __init__(self, head: Head, beauty: LinearRegression, best_beauty: float):
         self.name = head.name
         self.control = head.clips[CONTROL]
-        self.measured_beauty = clip_beauty(self.control, beauty)
+        self.beauty = clip_beauty(self.control, beauty)
         self.best_beauty = best_beauty
 
     def score(self) -> float:
-        return float(beauty_penalty(np.array(self.measured_beauty), self.best_beauty))
+        return float(beauty_penalty(np.array(self.beauty), self.best_beauty))
 
     def summary(self) -> str:
-        return f"beauty {self.measured_beauty:.3f}"
+        return f"beauty {self.beauty:.3f}"
 
 
 class ControlLikenessScorer(ControlBeautyScorer):
@@ -170,15 +170,15 @@ class ControlLikenessScorer(ControlBeautyScorer):
     def __init__(self, head: Head, beauty: LinearRegression, best_beauty: float, target: np.ndarray, k: float):
         super().__init__(head, beauty, best_beauty)
         self.k = k
-        self.measured_likeness = cosine(
-            head.remove_idle_animation(self.control.arcface_mean), head.remove_idle_animation(target)
-        )
+        target = head.remove_idle_animation(target)
+        arcface = head.remove_idle_animation(self.control.arcface_mean)
+        self.likeness = cosine(target, arcface)
 
     def score(self) -> float:
-        return self.k * self.measured_likeness + super().score()
+        return self.k * self.likeness + super().score()
 
     def summary(self) -> str:
-        return f"{super().summary()}, likeness {self.measured_likeness:+.3f}"
+        return f"{super().summary()}, likeness {self.likeness:+.3f}"
 
 
 def main(
