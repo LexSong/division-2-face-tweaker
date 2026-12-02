@@ -86,6 +86,11 @@ MIN_SECONDS = 17.0
 CONTROL_MIN_SECONDS = 2 * MIN_SECONDS
 
 
+# The exceptions that mark a clip as having a problem. A problem is an
+# expected outcome, so it is kept with the clip: any other exception is a bug.
+PROBLEMS = (SliderReadError, ClipError)
+
+
 @dataclass
 class ClipExtraction:
     """The record of one new clip's extraction. A worker process cannot print
@@ -98,23 +103,17 @@ class ClipExtraction:
     problems: list[Exception] = field(default_factory=list)
     messages: list[str] = field(default_factory=list)
 
-    def do[T](self, step: Callable[..., T], *args) -> T | None:
-        """Return step(self, *args), or None if the clip already has a problem
-        or the step finds one. A problem is an expected outcome, so its
-        exception is kept in problems: only a bug escapes."""
-        if self.problems:
-            return None
-        try:
-            return step(self, *args)
-        except (SliderReadError, ClipError) as e:
-            self.problems.append(e)
-            self.messages.append(f"PROBLEM: {e}")
-            return None
+    def add_problem(self, problem: Exception):
+        self.problems.append(problem)
+        self.messages.append(f"PROBLEM: {problem}")
 
-    def do_worker(self, step: Callable[..., object], *args) -> Self:
-        """Run do in a worker process. The worker gets a copy of the
-        extraction, so this returns it."""
-        self.do(step, *args)
+    def do_worker(self, step: Callable[[Self], object]) -> Self:
+        """Run step in a worker process, and keep a problem it finds. The
+        worker gets a copy of the extraction, so this returns it."""
+        try:
+            step(self)
+        except PROBLEMS as e:
+            self.add_problem(e)
         return self
 
     def pop_messages(self) -> list[str]:
@@ -301,33 +300,43 @@ def main(recordings: Path, features: Path):
     """Check each new clip, then extract the features of the clips that
     pass."""
     warn_misplaced(recordings)
-    extractions = new_clips(recordings, features)
-    print(f"{len(extractions)} new clips")
-    for extraction in extractions:
-        extraction.do(first_pass)
+    clips = new_clips(recordings, features)
+    print(f"{len(clips)} new clips")
+
+    # Each clip moves to finished once no more steps run on it. A worker
+    # returns a copy of its clip, so the copy is what moves.
+    finished = []
+    controls = []
+    others = []
+    for extraction in clips:
+        try:
+            first_pass(extraction)
+        except PROBLEMS as e:
+            extraction.add_problem(e)
         for line in extraction.pop_messages():
             print(line)
+        if extraction.problems:
+            finished.append(extraction)
+        elif extraction.is_control:
+            controls.append(extraction)
+        else:
+            others.append(extraction)
 
-    print(f"{sum(not e.problems for e in extractions)} clips to extract")
-    with (
-        ProcessPoolExecutor(max_workers=WORKERS) as pool,
-        tqdm(total=len(extractions), unit="clip", disable=not extractions) as bar,
-    ):
-        finished_extractions = []
-        for future in [pool.submit(e.do_worker, extract_control) for e in extractions if e.is_control]:
+    with ProcessPoolExecutor(max_workers=WORKERS) as pool:
+        futures = [pool.submit(e.do_worker, extract_control) for e in controls]
+        for future in tqdm(futures, desc="control clips", unit="clip", disable=not futures):
             extraction = future.result()
             for line in extraction.pop_messages():
-                bar.write(line)
-            bar.update()
-            finished_extractions.append(extraction)
-        for future in [pool.submit(e.do_worker, extract_other) for e in extractions if not e.is_control]:
+                tqdm.write(line)
+            finished.append(extraction)
+        futures = [pool.submit(e.do_worker, extract_other) for e in others]
+        for future in tqdm(futures, desc="other clips", unit="clip", disable=not futures):
             extraction = future.result()
             for line in extraction.pop_messages():
-                bar.write(line)
-            bar.update()
-            finished_extractions.append(extraction)
+                tqdm.write(line)
+            finished.append(extraction)
 
-    for extraction in finished_extractions:
+    for extraction in finished:
         if extraction.problems:
             move_bad(recordings, extraction.video)
 
@@ -341,7 +350,7 @@ def main(recordings: Path, features: Path):
         print(f"{name.as_posix()}: clip without cache file")
     for name in sorted(cached - videos):
         print(f"{name.as_posix()}: cache file without clip")
-    if any(e.problems for e in finished_extractions) or videos != cached:
+    if any(e.problems for e in finished) or videos != cached:
         raise typer.Exit(1)
 
 
