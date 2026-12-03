@@ -29,7 +29,7 @@ Propose only offline analysis of recordings. The user records with the NVIDIA ap
    - `uv run scripts/extract_features.py <recordings> data/features` (it also checks the new clips)
    - `uv run scripts/fit_heads.py data/features data/targets/<target>`
 
-   `just fit data/targets/<target>` runs both.
+   `just extract` runs the first, or `just extract-loop` runs it whenever new clips arrive. `just fit data/targets/<target>` runs the second.
 4. Record the suggestion as one clip, then refit. Repeat until the predicted change is too small to be worth a clip. The user decides when.
 
 Recording time is the user's main cost, so record endpoint clips only for the 3-4 heads that rank highest for the target.

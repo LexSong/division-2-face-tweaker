@@ -26,9 +26,15 @@ folder, and a clip from the recordings folder itself belongs to the head of
 the nearest control. A control clip cannot be sorted this way, because only
 the user knows which head it shows.
 
-Usage: uv run scripts/extract_features.py <recordings_dir> <features_dir>
+With --loop, the script watches the recordings folder and extracts whenever
+new clips arrive, until Ctrl+C. One process then imports cv2, onnxruntime and
+bareface once, not on every run. A clip still being recorded would fail its
+check and move to .bad_clips, so extraction waits until OpenCV can open every
+new clip.
+
+Usage: uv run scripts/extract_features.py <recordings_dir> <features_dir> [--loop]
 Writes one features file per accepted clip.
-Exits with code 1 if any clip has a problem.
+Without --loop, exits with code 1 if any clip has a problem.
 """
 
 import time
@@ -74,6 +80,9 @@ BAD_CLIPS = ".bad_clips"
 # Clips extracted at once. One process takes about 30 ms per frame, and four in
 # parallel take about 43 ms each, so four give about 2.8 times the throughput.
 WORKERS = 4
+
+# With --loop, the new clips are looked for this often.
+POLL_SECONDS = 2
 
 # Checks sit this many frames in from each end, half a second at 60 fps, so
 # the press that starts or stops the recording does not show.
@@ -395,9 +404,9 @@ def move_bad(root: Path, path: Path):
     print(f"moved to {dest}")
 
 
-def main(recordings: Path, features: Path):
+def extract_main(recordings: Path, features: Path) -> bool:
     """Check each new clip, then extract the features of the clips that
-    pass."""
+    pass. False if any clip has a problem."""
     clips = new_clips(recordings, features)
     print(f"{len(clips)} new clips")
 
@@ -448,7 +457,31 @@ def main(recordings: Path, features: Path):
         print(f"{name}: clip without cache file")
     for name in sorted(cached - videos):
         print(f"{name}: cache file without clip")
-    if any(e.problems for e in finished) or videos != cached:
+    return not any(e.problems for e in finished) and videos == cached
+
+
+def can_open_clip(video: Path) -> bool:
+    cap = cv2.VideoCapture(str(video))
+    opened = cap.isOpened()
+    cap.release()
+    return opened
+
+
+def watch(recordings: Path, features: Path):
+    """Extract whenever there are new clips and OpenCV can open all of them.
+    Sleep otherwise."""
+    while True:
+        clips = new_clips(recordings, features)
+        if not clips or not all(can_open_clip(c.video) for c in clips):
+            time.sleep(POLL_SECONDS)
+            continue
+        extract_main(recordings, features)
+
+
+def main(recordings: Path, features: Path, loop: bool = False):
+    if loop:
+        watch(recordings, features)
+    elif not extract_main(recordings, features):
         raise typer.Exit(1)
 
 
